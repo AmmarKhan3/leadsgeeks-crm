@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { countryName, regionName } from "@/lib/address";
 import type { AccountRow, AccountExtras } from "@/lib/data";
 import { StatusPill, ApprovalChip, Person, TeamStack, Tags, Progress, Pill, Empty } from "./ui";
 import { Money } from "./money";
@@ -32,7 +33,7 @@ export function AccountsTable({ rows, extras, compact, showMoney, emptyTitle, em
                 <td>
                   <Link href={`/accounts/${a.id}`} className="biz rowlink">{a.business}</Link>
                   <span className="sub">
-                    {a.city}, {a.state}
+                    {a.city}, <span title={`${regionName(a.state)}, ${countryName(a.country)}`}>{a.state}</span>
                   </span>
                 </td>
                 <td>{a.industry}</td>

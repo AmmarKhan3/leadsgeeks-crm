@@ -1,8 +1,9 @@
 // The client import spreadsheet, defined once. The /import/template download and the importer both read
 // these lists, so the template can never drift from the app.
 import {
-  BILLING_METHODS, CHECKLIST_GROUPS, INDUSTRIES, PLATFORMS, SERVICES, SETUP_KEYS, STATUSES, US_STATES,
+  BILLING_METHODS, CHECKLIST_GROUPS, INDUSTRIES, PLATFORMS, SERVICES, SETUP_KEYS, STATUSES,
 } from "@/lib/constants";
+import { CA_PROVINCES, COUNTRIES, US_STATES } from "@/lib/address";
 
 export const OWNER_CHOICES = ["LeadsGeeks", "Client", "Another agency"];
 export const ACCESS_CHOICES = ["Have it", "Set up", "Requested", "Pending", "Denied", "Removed", "Not needed"];
@@ -32,8 +33,9 @@ export function templateColumns(teamNames: string[] = []): TemplateColumn[] {
     { header: "Google Business Profile link", hint: "Maps or business.google.com link", example: "", width: 30 },
     { header: "Street address", hint: "", example: "113 Oak Ave", width: 22 },
     { header: "City *", hint: "", example: "Denver" },
-    { header: "State *", hint: "Two-letter code", example: "CO", list: US_STATES.map(([c]) => c) },
-    { header: "ZIP *", hint: "5 digits", example: "80203" },
+    { header: "State *", hint: "State or province code (CO, ON, AB…)", example: "CO", list: [...US_STATES, ...CA_PROVINCES].map(([c]) => c) },
+    { header: "ZIP *", hint: "US 12345 or Canada A1A 1A1", example: "80203" },
+    { header: "Country", hint: "Blank = United States, or Canada", example: "United States", list: COUNTRIES.map(([, n]) => n) },
     { header: "Client since (date) *", hint: "YYYY-MM-DD", example: "2025-03-01" },
     { header: "Services (comma separated) *", hint: SERVICES.join(", "), example: "Local SEO, GBP, Website", width: 40 },
     { header: "Platform *", hint: "Pick from the list", example: "WordPress", list: PLATFORMS, width: 22 },

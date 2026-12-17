@@ -3,8 +3,9 @@ import * as XLSX from "xlsx";
 import { randomUUID } from "node:crypto";
 import { cleanUrl } from "@/lib/urls";
 import { createClient, getProfile } from "@/lib/supabase/server";
-import { CHECKLIST_ITEMS, INDUSTRIES, STATUSES, US_STATES, neededItems, type CheckStatus } from "@/lib/constants";
+import { CHECKLIST_ITEMS, INDUSTRIES, STATUSES, neededItems, type CheckStatus } from "@/lib/constants";
 import { ACCESS_COLS } from "@/lib/import-template";
+import { importAddress } from "@/lib/address";
 
 export type ImportResult = { created: string[]; skipped: { row: number; business: string; reason: string }[]; errors: { row: number; business: string; reason: string }[] };
 
@@ -51,9 +52,8 @@ export async function importClients(_prev: ImportResult | null, formData: FormDa
       const industryRaw = get(r, "Industry *");
       const industry = INDUSTRIES.find((x) => x.toLowerCase() === industryRaw.toLowerCase()) ?? "Other (specify)";
       const status = STATUSES.find((x) => x.toLowerCase() === get(r, "Status *").toLowerCase()) ?? "Signed";
-      const stateRaw = get(r, "State *");
-      const state = US_STATES.find(([c, n]) => c === stateRaw.toUpperCase() || n.toLowerCase() === stateRaw.toLowerCase())?.[0];
-      if (!state) throw new Error(`unknown state "${stateRaw}"`);
+      // Country is optional (older sheets have no such column): blank means the United States
+      const address = importAddress(get(r, "Country"), get(r, "State *"), get(r, "ZIP *"));
       const services = get(r, "Services (comma separated) *").split(",").map((x) => x.trim()).filter(Boolean);
       const platform = get(r, "Platform *") || "WordPress";
       const cs_id = byName(get(r, "CS owner *")), lead_id = byName(get(r, "Team lead *")), sales_id = byName(get(r, "Sales rep"));
@@ -67,7 +67,7 @@ export async function importClients(_prev: ImportResult | null, formData: FormDa
       const { error } = await supabase.from("accounts").insert({
         id: a.id, business, industry, industry_other: industry === "Other (specify)" ? industryRaw : null, status,
         phone: get(r, "Business phone *") || null, email: get(r, "Business email") || null, website, gbp_url,
-        street: get(r, "Street address") || null, city: get(r, "City *"), state, zip: get(r, "ZIP *") || null, platform,
+        street: get(r, "Street address") || null, city: get(r, "City *"), ...address, platform,
         built_by: owner(get(r, "Website built by *")), built_by_name: owner(get(r, "Website built by *")) === "agency" ? thirdParty : null,
         hosted_by: owner(get(r, "Website hosted by *")), hosted_by_name: owner(get(r, "Website hosted by *")) === "agency" ? thirdParty : null,
         domain_by: owner(get(r, "Domain held by *")), domain_by_name: owner(get(r, "Domain held by *")) === "agency" ? thirdParty : null,

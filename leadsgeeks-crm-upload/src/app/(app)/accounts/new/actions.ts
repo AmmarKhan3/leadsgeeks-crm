@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { createClient } from "@/lib/supabase/server";
 import { assignmentNotes, notify, requireMember, type Notification } from "@/lib/session";
 import { cleanUrl } from "@/lib/urls";
+import { cleanAddress } from "@/lib/address";
 import { CHECKLIST_ITEMS, neededItems, type CheckStatus } from "@/lib/constants";
 import { postCompanyChannel } from "@/lib/slack";
 import { slackEscape } from "@/lib/notify-core";
@@ -21,6 +22,7 @@ export async function createAccount(formData: FormData) {
   const approved = me.role === "admin"; // the database forces "pending" for everyone else anyway
   const website = cleanUrl(s("website"), "Website") || null;
   const gbp_url = cleanUrl(s("gbp_url"), "Google Business Profile link") || null;
+  const address = cleanAddress(s("country"), s("state"), s("zip"));
 
   // The id is made here and the insert asks for nothing back: reading the new row back in the same request
   // is not needed, and the follow-up inserts below only need the id.
@@ -31,7 +33,7 @@ export async function createAccount(formData: FormData) {
       id: a.id,
       business: s("business"), industry: s("industry"), industry_other: s("industry_other") || null, status: s("status") || "Signed",
       phone: s("phone") || null, email: s("email") || null, website, gbp_url,
-      street: s("street") || null, city: s("city"), state: s("state"), zip: s("zip") || null,
+      street: s("street") || null, city: s("city"), ...address,
       platform, built_by: s("built_by") || "us", built_by_name: s("built_by_name") || null,
       hosted_by: s("hosted_by") || "us", hosted_by_name: s("hosted_by_name") || null,
       domain_by: s("domain_by") || "client", domain_by_name: s("domain_by_name") || null,

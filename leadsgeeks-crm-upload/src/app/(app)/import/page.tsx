@@ -26,6 +26,7 @@ export default async function ImportPage() {
             <li>Invite the team first (Team page): CS owner, team lead and backend names must match team members exactly.</li>
             <li>Rows whose business name already exists are skipped. The EXAMPLE row is ignored.</li>
             <li>Imported accounts are approved immediately because an admin imports them.</li>
+            <li>Canadian clients: put <b>Canada</b> in the Country column, the province code in State (ON, AB, BC…) and the postal code in ZIP (A1A 1A1). A blank Country means the United States.</li>
           </ul>
         </div>
       </div>

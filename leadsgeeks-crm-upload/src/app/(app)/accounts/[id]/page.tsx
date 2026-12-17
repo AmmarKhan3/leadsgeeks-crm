@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { isHttpUrl } from "@/lib/urls";
+import { countryName, regionName } from "@/lib/address";
 import { notFound } from "next/navigation";
 import { getProfile, createClient } from "@/lib/supabase/server";
 import { perms, canOpenLogins } from "@/lib/perms";
@@ -116,7 +117,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
           <div className="meta">
             <span>{a.industry === "Other (specify)" ? a.industry_other : a.industry}</span>
             <span className="faint">·</span>
-            <span><Icon n="pin" size={14} style={{ display: "inline", verticalAlign: -2 }} /> {a.city}, {a.state}</span>
+            <span><Icon n="pin" size={14} style={{ display: "inline", verticalAlign: -2 }} /> {a.city}, <span title={regionName(a.state)}>{a.state}</span>{a.country === "CA" ? ", Canada" : ""}</span>
             <span className="faint">·</span>
             <span className="mono">Client since {fmtDate(a.client_since)}</span>
           </div>
@@ -177,7 +178,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
               <dl className="dl">
                 <dt>Phone</dt><dd className="num">{a.phone || <span className="faint">—</span>}</dd>
                 <dt>Email</dt><dd>{a.email || <span className="faint">—</span>}</dd>
-                <dt>Address</dt><dd>{a.street}{a.street ? <br /> : null}{a.city}, {a.state} {a.zip}<span className="sub faint small" style={{ display: "block" }}>United States</span></dd>
+                <dt>Address</dt><dd>{a.street}{a.street ? <br /> : null}{a.city}, {a.state} {a.zip}<span className="sub faint small" style={{ display: "block" }}>{regionName(a.state)}, {countryName(a.country)}</span></dd>
                 <dt>Website</dt><dd>{isHttpUrl(a.website) ? <a href={a.website!} target="_blank" rel="noopener noreferrer">{a.website!.replace(/^https?:\/\//, "")}</a> : a.website ? <span>{a.website}</span> : <span className="faint">—</span>}</dd>
                 <dt>Google Business Profile</dt><dd>{isHttpUrl(a.gbp_url) ? <a href={a.gbp_url!} target="_blank" rel="noopener noreferrer">Open listing</a> : <span className="faint">—</span>}</dd>
                 <dt>Industry</dt><dd>{a.industry === "Other (specify)" ? a.industry_other : a.industry}</dd>

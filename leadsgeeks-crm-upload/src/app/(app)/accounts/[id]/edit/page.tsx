@@ -3,10 +3,11 @@ import Link from "next/link";
 import { getProfile } from "@/lib/supabase/server";
 import { perms } from "@/lib/perms";
 import { getAccount } from "@/lib/data";
-import { INDUSTRY_GROUPS, US_STATES, SERVICES, PLATFORMS } from "@/lib/constants";
+import { INDUSTRY_GROUPS, SERVICES, PLATFORMS } from "@/lib/constants";
 import { updateAccount } from "./actions";
 import { PageHead } from "@/components/ui";
 import { PageTitle } from "@/components/page-title";
+import { AddressFields } from "@/components/address-fields";
 
 export const metadata = { title: "Edit account" };
 
@@ -47,16 +48,7 @@ export default async function EditAccountPage({ params }: { params: Promise<{ id
             <div className="field"><label>Business email</label><input name="email" type="email" defaultValue={a.email ?? ""} /></div>
             <div className="field span2"><label>Street</label><input name="street" defaultValue={a.street ?? ""} /></div>
             <div className="field"><label>City *</label><input name="city" defaultValue={a.city ?? ""} required /></div>
-            <div className="form-grid" style={{ gap: 8 }}>
-              <div className="field">
-                <label>State *</label>
-                <select name="state" defaultValue={a.state ?? ""} required>
-                  <option value="">—</option>
-                  {US_STATES.map(([c, n]) => <option key={c} value={c}>{n}</option>)}
-                </select>
-              </div>
-              <div className="field"><label>ZIP</label><input name="zip" defaultValue={a.zip ?? ""} inputMode="numeric" pattern="[0-9]{5}" maxLength={5} /></div>
-            </div>
+            <AddressFields country={a.country} state={a.state} zip={a.zip} required />
             <div className="field"><label>Website</label><input name="website" type="url" defaultValue={a.website ?? ""} /></div>
             <div className="field"><label>Google Business Profile link</label><input name="gbp_url" type="url" defaultValue={a.gbp_url ?? ""} /></div>
             <div className="field"><label>Client since</label><input name="client_since" type="date" defaultValue={a.client_since} /></div>

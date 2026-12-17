@@ -4,10 +4,11 @@ import { revalidatePath } from "next/cache";
 import { createClient, getProfile } from "@/lib/supabase/server";
 import { neededItems } from "@/lib/constants";
 import { cleanUrl } from "@/lib/urls";
+import { cleanAddress } from "@/lib/address";
 
 const LABELS: Record<string, string> = {
   business: "Business name", industry: "Industry", industry_other: "Industry (other)", phone: "Phone", email: "Email", street: "Street", city: "City",
-  state: "State", zip: "ZIP", website: "Website", gbp_url: "GBP link", client_since: "Client since", platform: "Platform", built_by: "Built by",
+  country: "Country", state: "State/province", zip: "ZIP/postal code", website: "Website", gbp_url: "GBP link", client_since: "Client since", platform: "Platform", built_by: "Built by",
   built_by_name: "Built by (name)", hosted_by: "Hosted by", hosted_by_name: "Hosted by (name)", domain_by: "Domain held by", domain_by_name: "Domain holder (name)",
   service_other: "Other service",
 };
@@ -22,7 +23,7 @@ export async function updateAccount(accountId: string, formData: FormData) {
 
   const next: Record<string, string | string[] | null> = {
     business: s("business"), industry: s("industry"), industry_other: s("industry_other") || null, phone: s("phone") || null, email: s("email") || null,
-    street: s("street") || null, city: s("city"), state: s("state"), zip: s("zip") || null, website: cleanUrl(s("website"), "Website") || null, gbp_url: cleanUrl(s("gbp_url"), "Google Business Profile link") || null,
+    street: s("street") || null, city: s("city"), ...cleanAddress(s("country"), s("state"), s("zip")), website: cleanUrl(s("website"), "Website") || null, gbp_url: cleanUrl(s("gbp_url"), "Google Business Profile link") || null,
     client_since: s("client_since") || before.client_since, platform: s("platform"), built_by: s("built_by"), built_by_name: s("built_by_name") || null,
     hosted_by: s("hosted_by"), hosted_by_name: s("hosted_by_name") || null, domain_by: s("domain_by"), domain_by_name: s("domain_by_name") || null,
     services: formData.getAll("services").map(String), service_other: s("service_other") || null,

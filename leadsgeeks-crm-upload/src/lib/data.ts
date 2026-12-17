@@ -1,6 +1,7 @@
 import { createClient, type Profile } from "@/lib/supabase/server";
 import { BILLABLE_STATUSES, type AccountStatus, type CheckStatus } from "@/lib/constants";
 import { thisMonth, lastMonth } from "@/lib/format";
+import { regionSearch } from "@/lib/address";
 
 export type AccountRow = {
   id: string;
@@ -9,6 +10,7 @@ export type AccountRow = {
   status: AccountStatus;
   city: string | null;
   state: string | null;
+  country: "US" | "CA";
   approval: "approved" | "pending" | "rejected";
   approval_requested_by: string | null;
   approval_requested_at: string | null;
@@ -25,7 +27,7 @@ export type AccountRow = {
   backend: { user_id: string; specialty: string; profile: { name: string } | null }[];
 };
 
-const ACCOUNT_LIST_COLS = `id, business, industry, status, city, state, approval, approval_requested_by, approval_requested_at, created_at, cs_id, lead_id, sales_id, services, platform, client_since,
+const ACCOUNT_LIST_COLS = `id, business, industry, status, city, state, country, approval, approval_requested_by, approval_requested_at, created_at, cs_id, lead_id, sales_id, services, platform, client_since,
   cs:profiles!accounts_cs_id_fkey(name), lead:profiles!accounts_lead_id_fkey(name), requester:profiles!accounts_approval_requested_by_fkey(name),
   backend:account_backend(user_id, specialty, profile:profiles(name))`;
 
@@ -40,7 +42,7 @@ export async function listAccounts(opts: AccountFilters = {}) {
   if (opts.service) query = query.contains("services", [opts.service]);
   // the search text goes into a PostgREST filter string: drop the characters that structure it
   const q = (opts.q ?? "").replace(/[,()\\*%:"]/g, " ").trim();
-  if (q) query = query.or(`business.ilike.%${q}%,city.ilike.%${q}%,industry.ilike.%${q}%,email.ilike.%${q}%,phone.ilike.%${q}%`);
+  if (q) query = query.or([`business.ilike.%${q}%`, `city.ilike.%${q}%`, `industry.ilike.%${q}%`, `email.ilike.%${q}%`, `phone.ilike.%${q}%`, `zip.ilike.%${q}%`, ...regionSearch(q)].join(","));
   const { data, error } = await query;
   if (error) throw error;
   let rows = (data ?? []) as unknown as AccountRow[];

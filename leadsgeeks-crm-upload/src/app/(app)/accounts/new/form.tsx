@@ -1,9 +1,10 @@
 "use client";
 import { useRef, useState, useTransition } from "react";
 import Link from "next/link";
-import { INDUSTRY_GROUPS, INDUSTRIES, US_STATES, SERVICES, PLATFORMS, STATUSES, STATUS_HELP, CHECKLIST_GROUPS, ACCESS_NEEDS, neededItems, SETUP_KEYS } from "@/lib/constants";
+import { INDUSTRY_GROUPS, INDUSTRIES, SERVICES, PLATFORMS, STATUSES, STATUS_HELP, CHECKLIST_GROUPS, ACCESS_NEEDS, neededItems, SETUP_KEYS } from "@/lib/constants";
 import type { Profile } from "@/lib/supabase/server";
 import { Icon } from "@/components/icons";
+import { AddressFields } from "@/components/address-fields";
 import { BackendRows } from "@/app/(app)/accounts/[id]/widgets";
 import { createAccount } from "./actions";
 
@@ -110,30 +111,13 @@ export function NewAccountForm({ me, team }: { me: Profile; team: Profile[] }) {
             {industry === "Other (specify)" ? f("phone", "Business phone", "tel", "(555) 555-0100") : null}
             {f("email", "Business email", "email", "info@business.com")}
             {f("website", "Website", "url", "https://")}
-            <div className="span2 eyebrow" style={{ marginTop: 6 }}>Business address · United States only</div>
+            <div className="span2 eyebrow" style={{ marginTop: 6 }}>Business address</div>
             {f("street", "Street address", "text", "123 Main St, Suite 200", true)}
             <div className="field">
               <label htmlFor="w-city">City</label>
               <input type="text" id="w-city" name="city" required />
             </div>
-            <div className="field">
-              <label htmlFor="w-state">State</label>
-              <select id="w-state" name="state" required defaultValue="">
-                <option value="">Choose state…</option>
-                {US_STATES.map(([c, n]) => (
-                  <option key={c} value={c}>{n} ({c})</option>
-                ))}
-              </select>
-            </div>
-            <div className="field">
-              <label htmlFor="w-zip">ZIP code</label>
-              <input type="text" id="w-zip" name="zip" placeholder="12345" inputMode="numeric" pattern="[0-9]{5}(-[0-9]{4})?" />
-            </div>
-            <div className="field">
-              <label>Country</label>
-              <input type="text" value="United States" disabled />
-              <span className="hint">We only serve US businesses.</span>
-            </div>
+            <AddressFields idPrefix="w-" />
             {f("gbp_url", "Google Business Profile link", "url", "https://maps.google.com/…", true)}
             <div className="field">
               <label htmlFor="w-client_since">Client since</label>

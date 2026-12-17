@@ -142,6 +142,38 @@ test("New account wizard: Continue never creates the account; only Create accoun
       if (role !== "admin") assert.equal(sent.lead_id, "u-lead");
       await page.close();
     }
+
+    // Canada: the country choice swaps the state list for provinces and ZIP for postal code, and is sent with the account
+    const page = await browser.newPage();
+    await page.route("http://wizard.test/**", (r: Route) =>
+      r.fulfill({ contentType: "text/html", body: `<!doctype html><div id="root"></div><script>${js.replace(/<\/script/g, "<\\/script")}</script>` }),
+    );
+    await page.goto("http://wizard.test/?role=admin");
+    await page.fill("#w-business", "Aurora Plumbing");
+    await page.selectOption("#w-industry", { index: 1 });
+    await page.fill("#w-city", "Aurora");
+    await page.selectOption("#w-state", "CO");
+    await page.selectOption("#w-country", "CA");
+    assert.equal(await page.evaluate(() => (document.getElementById("w-state") as HTMLSelectElement).value), "", "state not cleared when the country changed");
+    assert.equal(await page.evaluate(() => document.querySelector('label[for="w-zip"]')?.textContent), "Postal code");
+    assert.equal(await page.evaluate(() => document.querySelector('label[for="w-state"]')?.textContent), "Province");
+    assert.equal(await page.evaluate(() => [...(document.getElementById("w-state") as HTMLSelectElement).options].some((o) => o.value === "CO")), false);
+    await page.selectOption("#w-state", "ON");
+    await page.fill("#w-contact_name", "Pat Owner");
+    await page.fill("#w-zip", "80203");
+    await page.getByRole("button", { name: "Continue" }).click();
+    assert.ok(await page.locator("#w-business").isVisible(), "a US ZIP was accepted as a Canadian postal code");
+    await page.fill("#w-zip", "l4g 1a1");
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.waitForTimeout(700);
+    await page.getByRole("button", { name: "Create account" }).click();
+    await page.waitForFunction(() => window.__calls.some((c) => c.name === "createAccount"));
+    const sent = await page.evaluate(() => window.__calls.find((c) => c.name === "createAccount")!.fields);
+    assert.equal(sent.country, "CA");
+    assert.equal(sent.state, "ON");
+    assert.equal(sent.zip, "l4g 1a1"); // the server stores it as L4G 1A1 (tests/address.test.ts)
+    await page.close();
   } finally {
     await browser.close();
   }
