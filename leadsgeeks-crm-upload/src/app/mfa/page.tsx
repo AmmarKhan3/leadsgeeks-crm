@@ -1,7 +1,8 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { backupCodesLeft, emailEnabled, logSecurity, maskEmail, mfaState, recordPass, safeNext, trustCookieValid, verifiedTotp } from "@/lib/mfa";
+import { backupCodesLeft, canEmailCodes, EMAIL_CODE_ERRORS, logSecurity, maskEmail, mfaState, recordPass, safeNext, trustCookieValid, verifiedTotp, type EmailCodeError } from "@/lib/mfa";
+import { loginName } from "@/lib/usernames";
 import { MfaShell } from "./shell";
 import { SignInStep } from "./forms";
 
@@ -14,6 +15,7 @@ export default async function MfaPage({ searchParams }: { searchParams: Promise<
   const next = safeNext(sp.next);
   const { user, state } = await mfaState();
   if (state === "signed-out" || !user) redirect("/login");
+  if (state === "inactive") redirect("/deactivated");
   if (state === "setup") redirect(`/mfa/setup?next=${encodeURIComponent(next)}`);
   if (state === "ok") redirect(next);
 
@@ -25,22 +27,24 @@ export default async function MfaPage({ searchParams }: { searchParams: Promise<
     redirect(next);
   }
 
-  const { data: profile } = await createAdminClient().from("profiles").select("name, role").eq("id", user.id).maybeSingle();
+  const { data: profile } = await createAdminClient().from("profiles").select("name, role, username").eq("id", user.id).maybeSingle();
   const email = user.email ?? "";
-  const canEmail = emailEnabled();
+  const who = loginName({ username: profile?.username, email });
+  const canEmail = canEmailCodes(email);
+  const errText = sp.error ? EMAIL_CODE_ERRORS[sp.error as EmailCodeError] : undefined;
   const view = sp.v === "backup" ? "backup" : sp.v === "email" && canEmail ? "email" : "code";
   return (
     <MfaShell>
       <SignInStep
         view={view}
         next={next}
-        name={profile?.name ?? email}
-        email={email}
+        name={profile?.name ?? who}
+        email={who}
         role={profile?.role ?? null}
         masked={maskEmail(email)}
         canEmail={canEmail}
         backupLeft={await backupCodesLeft(user.id)}
-        notice={sp.error ? { tone: "bad", text: sp.error } : null}
+        notice={errText ? { tone: "bad", text: errText } : null}
       />
     </MfaShell>
   );

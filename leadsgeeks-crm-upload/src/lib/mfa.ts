@@ -4,6 +4,7 @@ import { cookies } from "next/headers";
 import type { SupabaseClient, User } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { isInternalEmail } from "@/lib/usernames";
 
 // Two-step verification helpers. The database decides what a session may read (mfa_ok() in every RLS policy);
 // these helpers decide which screen to show and record passes for the emailed-code, backup-code and
@@ -29,6 +30,8 @@ export const verifiedTotp = (user: Pick<User, "factors"> | null | undefined) =>
   (user?.factors ?? []).find((f) => f.factor_type === "totp" && f.status === "verified") ?? null;
 
 export const emailEnabled = () => !!process.env.RESEND_API_KEY;
+/** Emailed codes need email set up and a real address (username logins have none). */
+export const canEmailCodes = (email: string | null | undefined) => emailEnabled() && !!email && !isInternalEmail(email);
 
 /** The current session id (from the verified JWT). */
 export async function sessionId(supabase: SupabaseClient): Promise<string | null> {
@@ -43,15 +46,18 @@ export async function sessionPassed(supabase?: SupabaseClient): Promise<boolean>
   return !error && data === true;
 }
 
-export type MfaState = { user: User | null; state: "signed-out" | "setup" | "verify" | "ok" };
+export type MfaState = { user: User | null; state: "signed-out" | "inactive" | "setup" | "verify" | "ok" };
 
-/** Where the signed-in user stands: no factor yet → setup, factor but not passed → verify. */
+/** Where the signed-in user stands: deactivated, no factor yet → setup, factor but not passed → verify. */
 export async function mfaState(): Promise<MfaState> {
   const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) return { user: null, state: "signed-out" };
+  // deactivated people get the "Account deactivated" screen, never the code screens (mfa_ok() is false for them)
+  const { data: active } = await supabase.rpc("my_active");
+  if (active === false) return { user, state: "inactive" };
   if (!verifiedTotp(user)) return { user, state: "setup" };
   return { user, state: (await sessionPassed(supabase)) ? "ok" : "verify" };
 }
@@ -70,13 +76,17 @@ export async function logSecurity(userId: string, text: string, by?: string) {
 }
 
 // ---------------------------------------------------------------- rate limit
-export async function tooManyAttempts(userId: string) {
+// The attempt is written (as a failure) before the code is checked, then counted, so many requests sent
+// at once cannot all slip under the limit. A correct code turns the row into a success.
+export async function beginAttempt(userId: string, kind: string): Promise<{ id: number | null; blocked: boolean }> {
+  const admin = createAdminClient();
+  const { data } = await admin.from("mfa_attempts").insert({ user_id: userId, kind, ok: false }).select("id").single();
   const since = new Date(Date.now() - WINDOW_MS).toISOString();
-  const { count } = await createAdminClient().from("mfa_attempts").select("id", { count: "exact", head: true }).eq("user_id", userId).eq("ok", false).gte("at", since);
-  return (count ?? 0) >= MAX_FAILS;
+  const { count } = await admin.from("mfa_attempts").select("id", { count: "exact", head: true }).eq("user_id", userId).eq("ok", false).gte("at", since);
+  return { id: (data?.id as number | undefined) ?? null, blocked: (count ?? 0) > MAX_FAILS };
 }
-export async function recordAttempt(userId: string, kind: string, ok: boolean) {
-  await createAdminClient().from("mfa_attempts").insert({ user_id: userId, kind, ok });
+export async function attemptSucceeded(id: number | null) {
+  if (id != null) await createAdminClient().from("mfa_attempts").update({ ok: true }).eq("id", id);
 }
 
 // ---------------------------------------------------------------- backup codes
@@ -105,16 +115,25 @@ export async function redeemBackupCode(userId: string, code: string) {
 }
 
 // ---------------------------------------------------------------- emailed codes
-export async function sendEmailCode(userId: string, email: string): Promise<{ ok: true } | { ok: false; error: string }> {
-  if (!emailEnabled()) return { ok: false, error: "Email codes are not set up yet. Use a backup code." };
+export type EmailCodeError = "email_off" | "email_limit" | "email_failed" | "email_none";
+export const EMAIL_CODE_ERRORS: Record<EmailCodeError, string> = {
+  email_off: "Email codes are not set up yet. Use a backup code.",
+  email_limit: "We already sent you 3 codes. Check your inbox (and spam), or wait 10 minutes.",
+  email_failed: "The email could not be sent. Use a backup code, or try again in a minute.",
+  email_none: "Your login has no email address. Use your authenticator app or a backup code.",
+};
+
+export async function sendEmailCode(userId: string, email: string): Promise<{ ok: true } | { ok: false; error: EmailCodeError }> {
+  if (!emailEnabled()) return { ok: false, error: "email_off" };
+  if (!email || isInternalEmail(email)) return { ok: false, error: "email_none" };
   const admin = createAdminClient();
   const since = new Date(Date.now() - WINDOW_MS).toISOString();
   const { count } = await admin.from("mfa_email_codes").select("id", { count: "exact", head: true }).eq("user_id", userId).gte("created_at", since);
-  if ((count ?? 0) >= 3) return { ok: false, error: "We already sent you 3 codes. Check your inbox (and spam), or wait 10 minutes." };
+  if ((count ?? 0) >= 3) return { ok: false, error: "email_limit" };
   const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
   await admin.from("mfa_email_codes").update({ used_at: new Date().toISOString() }).eq("user_id", userId).is("used_at", null);
   const { error } = await admin.from("mfa_email_codes").insert({ user_id: userId, code_hash: codeHash(userId, code), expires_at: new Date(Date.now() + WINDOW_MS).toISOString() });
-  if (error) return { ok: false, error: error.message };
+  if (error) return { ok: false, error: "email_failed" };
   const res = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, "Content-Type": "application/json" },
@@ -126,7 +145,7 @@ export async function sendEmailCode(userId: string, email: string): Promise<{ ok
       html: `<p>Your LeadsGeeks CRM sign-in code is</p><p style="font-size:28px;font-family:monospace;letter-spacing:6px;margin:12px 0"><b>${code}</b></p><p>It expires in 10 minutes and works once. If you did not just try to sign in, change your password and tell an admin.</p>`,
     }),
   });
-  if (!res.ok) return { ok: false, error: "The email could not be sent. Use a backup code, or try again in a minute." };
+  if (!res.ok) return { ok: false, error: "email_failed" };
   return { ok: true };
 }
 export async function redeemEmailCode(userId: string, code: string) {

@@ -7,11 +7,18 @@ import { Pill, PageHead, Switch } from "@/components/ui";
 import { Icon } from "@/components/icons";
 import { Money, MoneySwitch } from "@/components/money";
 import { PageTitle } from "@/components/page-title";
-import { backupCodesLeft, changePassword, emailEnabled, verifiedTotp } from "@/lib/mfa";
+import { backupCodesLeft, canEmailCodes, changePassword, emailEnabled, verifiedTotp } from "@/lib/mfa";
+import { isInternalEmail } from "@/lib/usernames";
 import { fmtDate, fmtDateTime } from "@/lib/format";
 import { MfaButtons } from "./mfa";
 
 export const metadata = { title: "Settings" };
+
+const MSGS: Record<string, string> = { saved: "Saved" };
+const ERRORS: Record<string, string> = {
+  short: "Password needs at least 10 characters.",
+  failed: "That password could not be saved. Try a longer or different one.",
+};
 
 async function saveProfile(formData: FormData) {
   "use server";
@@ -21,15 +28,15 @@ async function saveProfile(formData: FormData) {
   await supabase.from("profiles").update({ name: String(formData.get("name") ?? me.name).trim() || me.name }).eq("id", me.id);
   const pw = String(formData.get("password") ?? "");
   if (pw) {
-    if (pw.length < 10) redirect("/settings?error=" + encodeURIComponent("Password needs at least 10 characters."));
+    if (pw.length < 10) redirect("/settings?error=short");
     const {
       data: { user },
     } = await supabase.auth.getUser();
     const error = user ? await changePassword(supabase, user, pw) : "Not signed in";
-    if (error) redirect("/settings?error=" + encodeURIComponent(error));
+    if (error) redirect("/settings?error=failed");
   }
   revalidatePath("/", "layout");
-  redirect("/settings?msg=Saved");
+  redirect("/settings?msg=saved");
 }
 
 async function saveSlack(formData: FormData) {
@@ -38,7 +45,7 @@ async function saveSlack(formData: FormData) {
   if (!me || me.role !== "admin") redirect("/settings");
   const supabase = await createClient();
   await supabase.from("app_settings").upsert({ key: "slack", value: { channel: String(formData.get("channel") ?? ""), enabled: formData.get("enabled") === "1" }, updated_by: me.id, updated_at: new Date().toISOString() });
-  redirect("/settings?msg=Saved");
+  redirect("/settings?msg=saved");
 }
 
 export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ msg?: string; error?: string }> }) {
@@ -57,20 +64,25 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
     backupCodesLeft(me.id),
     supabase.from("security_log").select("text, at").eq("user_id", me.id).order("at", { ascending: false }).limit(5),
   ]);
-  const canEmail = emailEnabled();
+  const canEmail = canEmailCodes(me.email);
+  const usernameLogin = isInternalEmail(me.email);
   return (
     <>
       <PageTitle title="Settings" />
       <PageHead title="Settings" />
-      {sp.msg ? <div className="banner info"><Icon n="info" /><div>{sp.msg}</div></div> : null}
-      {sp.error ? <div className="banner bad"><Icon n="alert" /><div>{sp.error}</div></div> : null}
+      {sp.msg && MSGS[sp.msg] ? <div className="banner info"><Icon n="info" /><div>{MSGS[sp.msg]}</div></div> : null}
+      {sp.error ? <div className="banner bad"><Icon n="alert" /><div>{ERRORS[sp.error] ?? ERRORS.failed}</div></div> : null}
       <div className="grid c2">
         <div className="stack">
           <form action={saveProfile} className="card">
             <div className="card-h"><h3>Profile</h3></div>
             <div className="card-b form-grid">
               <div className="field"><label htmlFor="p-name">Name</label><input type="text" id="p-name" name="name" defaultValue={me.name} /></div>
-              <div className="field"><label>Email</label><input type="email" value={me.email} disabled /></div>
+              {usernameLogin ? (
+                <div className="field"><label>Username</label><input type="text" value={me.username ?? ""} disabled /></div>
+              ) : (
+                <div className="field"><label>Email</label><input type="email" value={me.email} disabled /></div>
+              )}
               <div className="field"><label>Role</label><input type="text" value={ROLES[me.role].label} disabled /></div>
               <div className="field"><label htmlFor="p-pw">New password</label><input id="p-pw" type="password" name="password" autoComplete="new-password" placeholder="leave blank to keep" /><span className="hint">At least 10 characters.</span></div>
               <div className="span2 row" style={{ justifyContent: "flex-end" }}><button className="btn primary sm">Save</button></div>
@@ -81,14 +93,14 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
             <div className="card-b stack" style={{ gap: 12 }}>
               {factor ? (
                 <>
-                  <div className="small"><b>Authenticator app</b> · on since {fmtDate(factor.created_at)} · backup email <span className="mono">{me.email}</span>{canEmail ? "" : " (not set up yet)"} · {left} of 8 backup codes left</div>
-                  <p className="small muted" style={{ margin: 0 }}>Required for everyone. Each sign-in needs your password and a code from Google Authenticator; if your phone is unavailable, a code is emailed to your work address or a backup code works once. Trusted browsers skip the code for 30 days.</p>
+                  <div className="small"><b>Authenticator app</b> · on since {fmtDate(factor.created_at)}{usernameLogin ? "" : <> · backup email <span className="mono">{me.email}</span>{canEmail ? "" : " (not set up yet)"}</>} · {left} of 8 backup codes left</div>
+                  <p className="small muted" style={{ margin: 0 }}>Required for everyone. Each sign-in needs your password and a code from Google Authenticator; if your phone is unavailable, {usernameLogin ? "" : "a code is emailed to your work address or "}a backup code works once. Trusted browsers skip the code for 30 days.</p>
                   <MfaButtons />
                 </>
               ) : (
                 <p className="small muted" style={{ margin: 0 }}>Two-step verification is required for everyone. You&apos;ll be asked to set it up with Google Authenticator the next time you sign in.</p>
               )}
-              {me.role === "admin" && !canEmail ? (
+              {me.role === "admin" && !emailEnabled() ? (
                 <div className="banner warn"><Icon n="info" /><div className="small"><b>Emailed codes are off.</b> Nobody can get a sign-in code by email until a Resend account is connected (RESEND_API_KEY in Vercel, see SETUP.md). Authenticator and backup codes work.</div></div>
               ) : null}
               {signIns?.length ? (

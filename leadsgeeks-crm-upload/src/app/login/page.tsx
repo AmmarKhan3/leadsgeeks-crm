@@ -1,7 +1,16 @@
-import { signIn, requestReset } from "./actions";
+import { signIn } from "./actions";
+import { LoginFields } from "./fields";
 import { Icon } from "@/components/icons";
 
 export const metadata = { title: "Sign in" };
+
+// ?error= carries a code, never text, so a link cannot put its own words on the sign-in page
+const ERRORS: Record<string, string> = {
+  bad_login: "Wrong username or password.",
+  link_invalid: "That link is invalid or has expired. Ask an admin for a new sign-in link.",
+  reset_needs_email: "Enter your email first, then click Forgot password.",
+  reset_username: "Logins with a username can't be reset by email. Ask an admin for a new sign-in link.",
+};
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ error?: string; next?: string; sent?: string }> }) {
   const sp = await searchParams;
@@ -27,21 +36,12 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
       <section className="right">
         <form action={signIn} className="form">
           <h2>Sign in</h2>
-          {sp.error ? <div className="banner bad"><Icon n="alert" /><div>{sp.error}</div></div> : null}
+          {sp.error ? <div className="banner bad"><Icon n="alert" /><div>{ERRORS[sp.error] ?? "Something went wrong. Try again."}</div></div> : null}
           {sp.sent ? <div className="banner info"><Icon n="info" /><div>Check your email for a link to set a new password.</div></div> : null}
           <input type="hidden" name="next" value={sp.next ?? "/dashboard"} />
-          <div className="field">
-            <label htmlFor="email">Work email</label>
-            <input id="email" name="email" type="email" autoComplete="username" required placeholder="you@leadsgeeks.ai" />
-          </div>
-          <div className="field">
-            <label htmlFor="password">Password</label>
-            <input id="password" name="password" type="password" autoComplete="current-password" required placeholder="••••••••" />
-          </div>
-          <button className="btn primary block" type="submit">Sign in</button>
-          <button className="link small" type="submit" formAction={requestReset} formNoValidate>Forgot password?</button>
-          <p className="small muted" style={{ margin: 0 }}><Icon n="lock" size={13} style={{ display: "inline", verticalAlign: -2 }} /> Two-step verification is required for everyone: after your password you enter a code from Google Authenticator (or a code emailed to you as a backup).</p>
-          <p className="small faint">Accounts are created by an admin. If you have no login yet, ask your admin for an invite.</p>
+          <LoginFields />
+          <p className="small muted" style={{ margin: 0 }}><Icon n="lock" size={13} style={{ display: "inline", verticalAlign: -2 }} /> Two-step verification is required for everyone: after your password you enter a code from Google Authenticator (or one of your backup codes).</p>
+          <p className="small faint">Accounts are created by an admin. If you have no login yet, ask your admin for one.</p>
         </form>
       </section>
     </div>

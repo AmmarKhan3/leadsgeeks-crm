@@ -258,7 +258,7 @@ export function NewAccountForm({ me, team }: { me: Profile; team: Profile[] }) {
                 <label htmlFor="w-sales">Sales rep</label>
                 <select id="w-sales" name="sales_id" defaultValue="">
                   <option value="">Choose…</option>
-                  {by("sales").map((u) => (
+                  {[...by("sales"), ...by("lead"), ...by("admin")].map((u) => (
                     <option key={u.id} value={u.id}>{u.name}</option>
                   ))}
                 </select>
@@ -281,7 +281,7 @@ export function NewAccountForm({ me, team }: { me: Profile; team: Profile[] }) {
               ) : (
                 <div className="field span2">
                   <label>Backend team</label>
-                  <BackendRows rows={backend} setRows={setBackend} people={by("backend")} />
+                  <BackendRows rows={backend} setRows={setBackend} people={[...by("backend"), ...by("lead"), ...by("admin")]} />
                   <span className="hint">Pre-filled from the services on step 2. The SEO person is the primary owner and gets the monthly report reminder; everyone listed can work the account.</span>
                 </div>
               )}

@@ -1,53 +1,135 @@
 "use client";
-import { useState, useTransition } from "react";
+import { useActionState, useState, useTransition } from "react";
 import { ROLES, type Role } from "@/lib/constants";
+import { DEPARTMENTS } from "@/lib/usernames";
 import { Icon } from "@/components/icons";
-import { ModalForm } from "@/components/modal";
-import { inviteUser, setRole, setActive, resetMemberMfa } from "./actions";
+import { Modal, ModalForm } from "@/components/modal";
+import { addMember, newSignInLink, updateMember, setActive, resetMemberMfa, type LinkResult } from "./actions";
 import { fmtDate } from "@/lib/format";
 
 const ROLE_HINT = "Customer Success sees billing; Backend uploads reports; Team Lead sees everything except billing; Sales is view-only.";
 
-export function InviteButton() {
+function RoleSelect({ id, value, disabled }: { id: string; value?: Role; disabled?: boolean }) {
+  return (
+    <select id={id} name="role" defaultValue={value ?? "cs"} disabled={disabled}>
+      {(Object.keys(ROLES) as Role[]).map((r) => (
+        <option key={r} value={r}>{ROLES[r].label}</option>
+      ))}
+    </select>
+  );
+}
+
+function DeptSelect({ id, value, required }: { id: string; value?: string | null; required?: boolean }) {
+  return (
+    <select id={id} name="department" defaultValue={value ?? ""} required={required}>
+      <option value="" disabled={required}>{required ? "Choose…" : "None"}</option>
+      {DEPARTMENTS.map((d) => (
+        <option key={d} value={d}>{d}</option>
+      ))}
+    </select>
+  );
+}
+
+/** Shows a one-time sign-in link once, with Copy. It is not stored anywhere; closing the dialog drops it. */
+function LinkDialog({ link, name, isNew, onClose }: { link: string; name: string; isNew: boolean; onClose: () => void }) {
+  const [msg, setMsg] = useState("");
+  const first = name.split(" ")[0];
+  return (
+    <Modal
+      title={isNew ? `${name} is added` : `New sign-in link for ${first}`}
+      onClose={onClose}
+      footer={<button type="button" className="btn primary" onClick={onClose}>Done</button>}
+    >
+      <div className="stack" style={{ gap: 12 }}>
+        <p className="small" style={{ margin: 0 }}>Send this link to {first} on Slack or WhatsApp. It lets them choose {isNew ? "a" : "a new"} password, then set up two-step verification with Google Authenticator.</p>
+        <div className="row" style={{ gap: 8 }}>
+          <input type="text" readOnly value={link} className="mono" style={{ flex: 1, minWidth: 0 }} onFocus={(e) => e.currentTarget.select()} aria-label="Sign-in link" />
+          <button
+            type="button"
+            className="btn primary"
+            onClick={() => navigator.clipboard?.writeText(link).then(() => setMsg("Link copied"), () => setMsg("Copy failed: select the link and copy it"))}
+          >
+            Copy
+          </button>
+        </div>
+        {msg ? <span className="small muted">{msg}</span> : null}
+        <div className="banner warn"><Icon n="lock" /><div className="small">The link works once and expires (after 1 hour by default). It is shown only now: if it is lost or too late, use <b>New sign-in link</b> on their row.</div></div>
+      </div>
+    </Modal>
+  );
+}
+
+export function AddMemberButton() {
   const [open, setOpen] = useState(false);
-  const [busy, start] = useTransition();
+  const [state, action, busy] = useActionState<LinkResult, FormData>(addMember, null);
+  const [shown, setShown] = useState<string | null>(null);
+  const link = state?.ok && state.link !== shown ? state : null;
   return (
     <>
       <button type="button" className="btn primary" onClick={() => setOpen(true)}>
-        <Icon n="plus" /> Invite member
+        <Icon n="plus" /> Add member
       </button>
-      {open ? (
-        <ModalForm title="Invite team member" onClose={() => setOpen(false)} submitLabel="Send invite" busy={busy} action={(fd) => start(() => inviteUser(fd))}>
+      {open && !link ? (
+        <ModalForm title="Add team member" onClose={() => setOpen(false)} submitLabel="Add member" busy={busy} action={action}>
+          {state && !state.ok ? <div className="banner bad"><Icon n="alert" /><div className="small">{state.error}</div></div> : null}
           <div className="form-grid">
             <div className="field">
-              <label htmlFor="m-un">Name</label>
-              <input type="text" id="m-un" name="name" required autoFocus />
+              <label htmlFor="m-un">Full name</label>
+              <input type="text" id="m-un" name="name" required autoFocus maxLength={80} placeholder="Sara Ali" />
             </div>
             <div className="field">
-              <label htmlFor="m-ue">Work email</label>
-              <input type="email" id="m-ue" name="email" placeholder="name@agency.com" required />
+              <label htmlFor="m-user">Username</label>
+              <input type="text" id="m-user" name="username" required pattern="[a-z0-9]+(\.[a-z0-9]+)*" minLength={2} maxLength={40} autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="sara.ali" />
+              <span className="hint">first.last, lowercase. They sign in with this.</span>
             </div>
-            <div className="field span2">
+            <div className="field">
+              <label htmlFor="m-dept">Department</label>
+              <DeptSelect id="m-dept" required />
+            </div>
+            <div className="field">
               <label htmlFor="m-ur">Role</label>
-              <select id="m-ur" name="role" defaultValue="cs">
-                {(Object.keys(ROLES) as Role[]).map((r) => (
-                  <option key={r} value={r}>{ROLES[r].label}</option>
-                ))}
-              </select>
-              <span className="hint">{ROLE_HINT}</span>
+              <RoleSelect id="m-ur" />
             </div>
+            <span className="hint span2">{ROLE_HINT}</span>
           </div>
           <div className="banner info">
             <Icon n="info" />
-            <div className="small">They get an email with a link to set their password, then set up two-step verification with Google Authenticator before they can see anything.</div>
+            <div className="small">No email is sent. You get a one-time sign-in link to send them on Slack or WhatsApp.</div>
           </div>
         </ModalForm>
+      ) : null}
+      {link ? (
+        <LinkDialog link={link.link} name={link.name} isNew onClose={() => { setShown(link.link); setOpen(false); }} />
       ) : null}
     </>
   );
 }
 
-export function EditMemberButton({ user, isMe, mfaSince }: { user: { id: string; name: string; email: string; role: Role }; isMe: boolean; mfaSince: string | null }) {
+export function SignInLinkButton({ userId }: { userId: string }) {
+  const [busy, start] = useTransition();
+  const [res, setRes] = useState<LinkResult>(null);
+  return (
+    <>
+      <button
+        type="button"
+        className="btn sm ghost"
+        disabled={busy}
+        title="Make a one-time sign-in link (for a new password)"
+        onClick={() => start(async () => setRes(await newSignInLink(userId)))}
+      >
+        <Icon n="lock" /> {busy ? "Making…" : "New sign-in link"}
+      </button>
+      {res?.ok ? <LinkDialog link={res.link} name={res.name} isNew={false} onClose={() => setRes(null)} /> : null}
+      {res && !res.ok ? (
+        <Modal title="No link made" onClose={() => setRes(null)}>
+          <div className="banner bad"><Icon n="alert" /><div className="small">{res.error}</div></div>
+        </Modal>
+      ) : null}
+    </>
+  );
+}
+
+export function EditMemberButton({ user, isMe, mfaSince }: { user: { id: string; name: string; email: string; username: string | null; department: string | null; role: Role }; isMe: boolean; mfaSince: string | null }) {
   const [open, setOpen] = useState(false);
   const [busy, start] = useTransition();
   const [resetting, startReset] = useTransition();
@@ -58,7 +140,7 @@ export function EditMemberButton({ user, isMe, mfaSince }: { user: { id: string;
         <Icon n="edit" />
       </button>
       {open ? (
-        <ModalForm title="Edit member" onClose={() => setOpen(false)} submitLabel="Save" busy={busy || isMe} action={(fd) => start(async () => { await setRole(user.id, fd); setOpen(false); })}>
+        <ModalForm title="Edit member" onClose={() => setOpen(false)} submitLabel="Save" busy={busy} action={(fd) => start(async () => { await updateMember(user.id, fd); setOpen(false); })}>
           <div className="form-grid">
             <div className="field">
               <label>Name</label>
@@ -66,16 +148,16 @@ export function EditMemberButton({ user, isMe, mfaSince }: { user: { id: string;
               <span className="hint">People change their own name under Settings.</span>
             </div>
             <div className="field">
-              <label>Work email</label>
-              <input type="email" value={user.email} disabled />
+              <label>{user.username ? "Username" : "Email"}</label>
+              <input type="text" value={user.username ?? user.email} disabled />
             </div>
-            <div className="field span2">
+            <div className="field">
+              <label htmlFor="m-dept-e">Department</label>
+              <DeptSelect id="m-dept-e" value={user.department} />
+            </div>
+            <div className="field">
               <label htmlFor="m-role">Role</label>
-              <select id="m-role" name="role" defaultValue={user.role} disabled={isMe}>
-                {(Object.keys(ROLES) as Role[]).map((r) => (
-                  <option key={r} value={r}>{ROLES[r].label}</option>
-                ))}
-              </select>
+              <RoleSelect id="m-role" value={user.role} disabled={isMe} />
               <span className="hint">{isMe ? "You can't change your own role." : ROLE_HINT}</span>
             </div>
           </div>

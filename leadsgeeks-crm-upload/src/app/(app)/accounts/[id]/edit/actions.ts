@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { createClient, getProfile } from "@/lib/supabase/server";
 import { neededItems } from "@/lib/constants";
+import { cleanUrl } from "@/lib/urls";
 
 const LABELS: Record<string, string> = {
   business: "Business name", industry: "Industry", industry_other: "Industry (other)", phone: "Phone", email: "Email", street: "Street", city: "City",
@@ -21,7 +22,7 @@ export async function updateAccount(accountId: string, formData: FormData) {
 
   const next: Record<string, string | string[] | null> = {
     business: s("business"), industry: s("industry"), industry_other: s("industry_other") || null, phone: s("phone") || null, email: s("email") || null,
-    street: s("street") || null, city: s("city"), state: s("state"), zip: s("zip") || null, website: s("website") || null, gbp_url: s("gbp_url") || null,
+    street: s("street") || null, city: s("city"), state: s("state"), zip: s("zip") || null, website: cleanUrl(s("website"), "Website") || null, gbp_url: cleanUrl(s("gbp_url"), "Google Business Profile link") || null,
     client_since: s("client_since") || before.client_since, platform: s("platform"), built_by: s("built_by"), built_by_name: s("built_by_name") || null,
     hosted_by: s("hosted_by"), hosted_by_name: s("hosted_by_name") || null, domain_by: s("domain_by"), domain_by_name: s("domain_by_name") || null,
     services: formData.getAll("services").map(String), service_other: s("service_other") || null,

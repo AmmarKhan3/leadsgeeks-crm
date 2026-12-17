@@ -3,7 +3,8 @@ import { NextResponse, type NextRequest } from "next/server";
 
 // Refreshes the Supabase session cookie on every request, keeps signed-out visitors on the login page,
 // and sends signed-in users who have not passed two-step verification to /mfa (or /mfa/setup when they
-// have no authenticator yet). The database enforces the same rule through mfa_ok() in every policy.
+// have no authenticator yet). Deactivated people go to /deactivated. The database enforces the same
+// rules through mfa_ok() in every policy.
 export async function proxy(request: NextRequest) {
   let response = NextResponse.next({ request });
   const supabase = createServerClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
@@ -36,18 +37,26 @@ export async function proxy(request: NextRequest) {
   };
   if (!user) {
     if (isPublic) return response;
-    return go("/login", path.startsWith("/mfa") ? undefined : path);
+    return go("/login", path.startsWith("/mfa") || path === "/deactivated" ? undefined : path);
   }
   if (path === "/login") return go("/dashboard");
-  if (isPublic || path.startsWith("/mfa")) return response;
+  if (isPublic || path.startsWith("/mfa") || path === "/deactivated") return response;
 
-  // two-step verification gate
+  // two-step verification gate (a deactivated person never passes mfa_ok(), so tell them instead of looping on /mfa)
   const hasFactor = (user.factors ?? []).some((f) => f.factor_type === "totp" && f.status === "verified");
-  if (!hasFactor) return go("/mfa/setup", path);
-  const { data: aal } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
-  if (aal?.currentLevel !== "aal2") {
-    const { data: ok } = await supabase.rpc("mfa_ok");
-    if (ok !== true) return go("/mfa", path);
+  let passed = false;
+  if (hasFactor) {
+    const { data: aal } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+    passed = aal?.currentLevel === "aal2";
+    if (!passed) {
+      const { data: ok } = await supabase.rpc("mfa_ok");
+      passed = ok === true;
+    }
+  }
+  if (!passed) {
+    const { data: active } = await supabase.rpc("my_active");
+    if (active === false) return go("/deactivated");
+    return go(hasFactor ? "/mfa" : "/mfa/setup", path);
   }
   return response;
 }

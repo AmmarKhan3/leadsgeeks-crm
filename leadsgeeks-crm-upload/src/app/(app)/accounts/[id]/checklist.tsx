@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState, useTransition } from "react";
+import { isHttpUrl } from "@/lib/urls";
 import { CHECKLIST_GROUPS, CHECK_ORDER, checkLabel, checkHelp, LOGIN_URLS, type CheckStatus } from "@/lib/constants";
 import { fmtDate } from "@/lib/format";
 import { Icon } from "@/components/icons";
@@ -174,7 +175,11 @@ function LoginPop({ accountId, itemKey, label, index, canEdit, onEdit, onClose }
     start(async () => {
       try {
         const r = await revealLogin(accountId, itemKey, action);
-        if (action === "opened the login page") window.open(r.url || index.login_url, "_blank", "noopener");
+        if (action === "opened the login page") {
+          const url = r.url || index.login_url;
+          if (!isHttpUrl(url)) throw new Error("That login page is not a web address (https://…). Edit it first.");
+          window.open(url, "_blank", "noopener,noreferrer");
+        }
         if (action === "revealed the password") {
           setPw(r.password);
           if (timer.current) clearTimeout(timer.current);

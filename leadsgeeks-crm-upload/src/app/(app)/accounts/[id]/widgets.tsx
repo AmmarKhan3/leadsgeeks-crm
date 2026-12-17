@@ -5,7 +5,8 @@ import { monthLabel, thisMonth, lastMonth, fmtDate } from "@/lib/format";
 import type { Profile } from "@/lib/supabase/server";
 import { Icon } from "@/components/icons";
 import { Modal, ModalForm } from "@/components/modal";
-import { reportUrl, saveTeam, saveBilling, markPaid, addUpsell, uploadReport } from "./actions";
+import { reportUrl, saveTeam, saveBilling, markPaid, addUpsell, startReportUpload, finishReportUpload } from "./actions";
+import { createClient } from "@/lib/supabase/client";
 
 /** Reassign owners: the prototype's modal, saving through saveTeam. */
 export function ReassignButton({ accountId, team, csId, leadId, salesId, backend, label, primary, autoOpen }: { accountId: string; team: Profile[]; csId: string | null; leadId: string | null; salesId: string | null; backend: { user_id: string; specialty: string }[]; label?: string; primary?: boolean; autoOpen?: boolean }) {
@@ -41,14 +42,14 @@ export function ReassignButton({ accountId, team, csId, leadId, salesId, backend
           </div>
           <div className="field">
             <label>Backend team</label>
-            <BackendRows rows={rows} setRows={setRows} people={by("backend")} />
+            <BackendRows rows={rows} setRows={setRows} people={[...by("backend"), ...by("lead"), ...by("admin")]} />
             <span className="hint">One row per person. The SEO row is the primary owner.</span>
           </div>
           <div className="field">
             <label htmlFor="m-sales">Sales rep</label>
             <select id="m-sales" name="sales_id" defaultValue={salesId ?? ""}>
               <option value="">None</option>
-              {by("sales").map((u) => (
+              {[...by("sales"), ...by("lead"), ...by("admin")].map((u) => (
                 <option key={u.id} value={u.id}>{u.name}</option>
               ))}
             </select>
@@ -113,6 +114,7 @@ export function UploadReportButton({ accountId, csName, missingMonth }: { accoun
   const [open, setOpen] = useState(false);
   const [busy, start] = useTransition();
   const [file, setFile] = useState("");
+  const [err, setErr] = useState("");
   const months: string[] = [];
   for (let i = 0; i < 6; i++) {
     const d = new Date();
@@ -126,7 +128,24 @@ export function UploadReportButton({ accountId, csName, missingMonth }: { accoun
         <Icon n="upload" /> Upload report
       </button>
       {open ? (
-        <ModalForm title="Upload monthly report" onClose={() => setOpen(false)} submitLabel={<><Icon n="upload" /> Upload</>} busy={busy} action={(fd) => start(async () => { await uploadReport(accountId, fd); setOpen(false); })}>
+        <ModalForm title="Upload monthly report" onClose={() => setOpen(false)} submitLabel={<><Icon n="upload" /> Upload</>} busy={busy} action={(fd) => start(async () => {
+          setErr("");
+          try {
+            const month = String(fd.get("month") ?? "");
+            const f = fd.get("file");
+            if (!(f instanceof File) || !f.size) throw new Error("Choose a PDF");
+            if (f.type !== "application/pdf" && !f.name.toLowerCase().endsWith(".pdf")) throw new Error("Upload a PDF");
+            if (f.size > 25 * 1024 * 1024) throw new Error("PDFs up to 25 MB");
+            const { path, token } = await startReportUpload(accountId, month);
+            const { error } = await createClient().storage.from("reports").uploadToSignedUrl(path, token, f, { contentType: "application/pdf", upsert: true });
+            if (error) throw new Error(error.message);
+            await finishReportUpload(accountId, month, f.name);
+            setOpen(false);
+          } catch (e) {
+            setErr((e as Error).message);
+          }
+        })}>
+          {err ? <div className="banner bad"><Icon n="alert" /><div className="small">{err}</div></div> : null}
           <div className="field">
             <label htmlFor="m-month">Report covers</label>
             <select id="m-month" name="month" defaultValue={missingMonth ?? months[0]}>

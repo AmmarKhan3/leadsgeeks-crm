@@ -38,7 +38,9 @@ export async function listAccounts(opts: AccountFilters = {}) {
   if (opts.industry) query = query.eq("industry", opts.industry);
   if (opts.state) query = query.eq("state", opts.state);
   if (opts.service) query = query.contains("services", [opts.service]);
-  if (opts.q) query = query.or(`business.ilike.%${opts.q}%,city.ilike.%${opts.q}%,industry.ilike.%${opts.q}%,email.ilike.%${opts.q}%,phone.ilike.%${opts.q}%`);
+  // the search text goes into a PostgREST filter string: drop the characters that structure it
+  const q = (opts.q ?? "").replace(/[,()\\*%:"]/g, " ").trim();
+  if (q) query = query.or(`business.ilike.%${q}%,city.ilike.%${q}%,industry.ilike.%${q}%,email.ilike.%${q}%,phone.ilike.%${q}%`);
   const { data, error } = await query;
   if (error) throw error;
   let rows = (data ?? []) as unknown as AccountRow[];
@@ -158,7 +160,7 @@ export async function getLoginIndex(accountId: string) {
 
 export async function listTeam() {
   const supabase = await createClient();
-  const { data } = await supabase.from("profiles").select("id, name, email, role, active").order("name");
+  const { data } = await supabase.from("profiles").select("id, name, email, role, active, username, department").order("name");
   return (data ?? []) as Profile[];
 }
 

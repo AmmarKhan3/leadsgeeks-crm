@@ -1,5 +1,7 @@
 "use server";
 import * as XLSX from "xlsx";
+import { randomUUID } from "node:crypto";
+import { cleanUrl } from "@/lib/urls";
 import { createClient, getProfile } from "@/lib/supabase/server";
 import { CHECKLIST_ITEMS, INDUSTRIES, STATUSES, US_STATES, neededItems, type CheckStatus } from "@/lib/constants";
 import { ACCESS_COLS } from "@/lib/import-template";
@@ -59,16 +61,19 @@ export async function importClients(_prev: ImportResult | null, formData: FormDa
       const owner = (v: string) => OWNER_MAP[v.toLowerCase()] ?? "client";
       const thirdParty = get(r, "Agency / registrar name (if third party)") || null;
 
-      const { data: a, error } = await supabase.from("accounts").insert({
-        business, industry, industry_other: industry === "Other (specify)" ? industryRaw : null, status,
-        phone: get(r, "Business phone *") || null, email: get(r, "Business email") || null, website: get(r, "Website") || null, gbp_url: get(r, "Google Business Profile link") || null,
+      const website = cleanUrl(get(r, "Website"), "Website") || null;
+      const gbp_url = cleanUrl(get(r, "Google Business Profile link"), "Google Business Profile link") || null;
+      const a = { id: randomUUID() };
+      const { error } = await supabase.from("accounts").insert({
+        id: a.id, business, industry, industry_other: industry === "Other (specify)" ? industryRaw : null, status,
+        phone: get(r, "Business phone *") || null, email: get(r, "Business email") || null, website, gbp_url,
         street: get(r, "Street address") || null, city: get(r, "City *"), state, zip: get(r, "ZIP *") || null, platform,
         built_by: owner(get(r, "Website built by *")), built_by_name: owner(get(r, "Website built by *")) === "agency" ? thirdParty : null,
         hosted_by: owner(get(r, "Website hosted by *")), hosted_by_name: owner(get(r, "Website hosted by *")) === "agency" ? thirdParty : null,
         domain_by: owner(get(r, "Domain held by *")), domain_by_name: owner(get(r, "Domain held by *")) === "agency" ? thirdParty : null,
         services, cs_id, lead_id, sales_id, client_since: cellDate(r[col("Client since (date) *")]) ?? new Date().toISOString().slice(0, 10),
         approval: "approved", approval_requested_by: me.id, approval_requested_at: new Date().toISOString(), approval_decided_by: me.id, approval_decided_at: new Date().toISOString(), created_by: me.id,
-      }).select("id").single();
+      });
       if (error) throw new Error(error.message);
 
       // contacts

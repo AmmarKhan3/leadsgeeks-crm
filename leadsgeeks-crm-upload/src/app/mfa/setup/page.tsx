@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { safeNext, verifiedTotp } from "@/lib/mfa";
+import { loginName } from "@/lib/usernames";
 import { MfaShell } from "../shell";
 import { SetupStep } from "../forms";
 
@@ -15,7 +16,9 @@ export default async function MfaSetupPage({ searchParams }: { searchParams: Pro
   } = await supabase.auth.getUser();
   if (!user) redirect("/login");
   const admin = createAdminClient();
-  const { data: profile } = await admin.from("profiles").select("name, role").eq("id", user.id).maybeSingle();
+  const { data: profile } = await admin.from("profiles").select("name, role, username, active").eq("id", user.id).maybeSingle();
+  if (!profile?.active) redirect("/deactivated");
+  const who = loginName({ username: profile.username, email: user.email });
   const alreadyOn = !!verifiedTotp(user);
 
   let enrollment: { factorId: string; qr: string; secret: string } | null = null;
@@ -32,7 +35,7 @@ export default async function MfaSetupPage({ searchParams }: { searchParams: Pro
 
   return (
     <MfaShell>
-      <SetupStep name={profile?.name ?? user.email ?? ""} email={user.email ?? ""} role={profile?.role ?? null} next={next} enrollment={enrollment} alreadyOn={alreadyOn} />
+      <SetupStep name={profile.name ?? who} email={who} role={profile.role ?? null} next={next} enrollment={enrollment} alreadyOn={alreadyOn} />
     </MfaShell>
   );
 }

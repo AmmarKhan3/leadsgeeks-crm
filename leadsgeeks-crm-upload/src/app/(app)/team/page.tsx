@@ -6,7 +6,7 @@ import { listTeam } from "@/lib/data";
 import { Person, RolePill, PageHead } from "@/components/ui";
 import { Icon } from "@/components/icons";
 import { PageTitle } from "@/components/page-title";
-import { InviteButton, EditMemberButton, ActiveSwitch } from "./widgets";
+import { AddMemberButton, EditMemberButton, ActiveSwitch, SignInLinkButton } from "./widgets";
 
 export const metadata = { title: "Team" };
 
@@ -24,13 +24,12 @@ const MATRIX: [string, string, string, string, string, string][] = [
   ["View monthly reports", Y, Y, Y, Y, Y],
   ["Billing: MRR, due date, method, upsells", Y, N, Y, N, N],
   ["Add notes", Y, Y, Y, Y, N],
-  ["Manage team & import", Y, N, N, N, N],
+  ["Manage team, sign-in links & import", Y, N, N, N, N],
 ];
 
-export default async function TeamPage({ searchParams }: { searchParams: Promise<{ msg?: string; error?: string }> }) {
+export default async function TeamPage() {
   const me = (await getProfile())!;
   if (me.role !== "admin") redirect("/dashboard");
-  const sp = await searchParams;
   const team = await listTeam();
   const supabase = await createClient();
   const { data: counts } = await supabase.from("accounts").select("cs_id, sales_id, backend:account_backend(user_id)");
@@ -51,26 +50,25 @@ export default async function TeamPage({ searchParams }: { searchParams: Promise
     <>
       <PageTitle title="Team" />
       <PageHead title="Team" sub={`${team.filter((u) => u.active).length} active members`}>
-        <InviteButton />
+        <AddMemberButton />
       </PageHead>
-      {sp.msg ? <div className="banner info"><Icon n="info" /><div>{sp.msg}</div></div> : null}
-      {sp.error ? <div className="banner bad"><Icon n="alert" /><div>{sp.error}</div></div> : null}
       <div className="card">
         <div className="tablewrap">
           <table className="tbl">
             <thead>
-              <tr><th>Member</th><th>Email</th><th>Role</th><th>Accounts</th><th>2-step</th><th>Status</th><th></th></tr>
+              <tr><th>Member</th><th>Username</th><th>Department</th><th>Role</th><th>Accounts</th><th>2-step</th><th>Status</th><th></th></tr>
             </thead>
             <tbody>
               {team.map((u) => (
                 <tr key={u.id}>
                   <td><Person name={u.name} role={u.role} /></td>
-                  <td className="muted">{u.email}</td>
+                  <td>{u.username ? <span className="mono">{u.username}</span> : <span className="muted" title="Signs in with an email address">{u.email}</span>}</td>
+                  <td className={u.department ? "" : "faint"}>{u.department ?? "—"}</td>
                   <td><RolePill role={u.role} /></td>
                   <td className="num">{u.role === "admin" || u.role === "lead" ? <span className="muted">All ({all})</span> : countFor(u.id)}</td>
                   <td>{mfaSince.get(u.id) ? <span className="pill ok plain">On</span> : <span className="pill warn plain" title="Will be asked at next sign-in">Not set up</span>}</td>
                   <td><ActiveSwitch userId={u.id} active={u.active} isMe={u.id === me.id} /></td>
-                  <td className="r"><EditMemberButton user={u} isMe={u.id === me.id} mfaSince={mfaSince.get(u.id) ?? null} /></td>
+                  <td className="r" style={{ whiteSpace: "nowrap" }}><SignInLinkButton userId={u.id} /><EditMemberButton user={u} isMe={u.id === me.id} mfaSince={mfaSince.get(u.id) ?? null} /></td>
                 </tr>
               ))}
             </tbody>

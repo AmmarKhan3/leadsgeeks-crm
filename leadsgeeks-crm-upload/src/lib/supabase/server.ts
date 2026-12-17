@@ -27,15 +27,18 @@ export type Profile = {
   email: string;
   role: Role;
   active: boolean;
+  username: string | null;
+  department: string | null;
 };
 
-/** Signed-in user's profile, or null. Cached per request. */
+/** Signed-in user's profile, or null (also null when deactivated). Cached per request. */
 export const getProfile = cache(async (): Promise<Profile | null> => {
   const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) return null;
-  const { data } = await supabase.from("profiles").select("id, name, email, role, active").eq("id", user.id).single();
-  return (data as Profile | null) ?? null;
+  const { data } = await supabase.from("profiles").select("id, name, email, role, active, username, department").eq("id", user.id).maybeSingle();
+  const me = (data as Profile | null) ?? null;
+  return me?.active ? me : null;
 });

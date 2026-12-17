@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { isHttpUrl } from "@/lib/urls";
 import { notFound } from "next/navigation";
 import { getProfile, createClient } from "@/lib/supabase/server";
 import { perms, canOpenLogins } from "@/lib/perms";
@@ -120,8 +121,8 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
             <span className="mono">Client since {fmtDate(a.client_since)}</span>
           </div>
           <div className="quick">
-            {a.website ? <a className="btn sm" href={a.website} target="_blank" rel="noopener"><Icon n="globe" /> Website <Icon n="external" /></a> : null}
-            {a.gbp_url ? <a className="btn sm" href={a.gbp_url} target="_blank" rel="noopener"><Icon n="pin" /> Google Business Profile <Icon n="external" /></a> : null}
+            {isHttpUrl(a.website) ? <a className="btn sm" href={a.website!} target="_blank" rel="noopener"><Icon n="globe" /> Website <Icon n="external" /></a> : null}
+            {isHttpUrl(a.gbp_url) ? <a className="btn sm" href={a.gbp_url!} target="_blank" rel="noopener"><Icon n="pin" /> Google Business Profile <Icon n="external" /></a> : null}
             {p.editAccount ? <Link className="btn sm ghost" href={`/accounts/${a.id}/edit`}><Icon n="edit" /> Edit details</Link> : null}
           </div>
         </div>
@@ -177,8 +178,8 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
                 <dt>Phone</dt><dd className="num">{a.phone || <span className="faint">—</span>}</dd>
                 <dt>Email</dt><dd>{a.email || <span className="faint">—</span>}</dd>
                 <dt>Address</dt><dd>{a.street}{a.street ? <br /> : null}{a.city}, {a.state} {a.zip}<span className="sub faint small" style={{ display: "block" }}>United States</span></dd>
-                <dt>Website</dt><dd>{a.website ? <a href={a.website} target="_blank" rel="noopener">{a.website.replace(/^https?:\/\//, "")}</a> : <span className="faint">—</span>}</dd>
-                <dt>Google Business Profile</dt><dd>{a.gbp_url ? <a href={a.gbp_url} target="_blank" rel="noopener">Open listing</a> : <span className="faint">—</span>}</dd>
+                <dt>Website</dt><dd>{isHttpUrl(a.website) ? <a href={a.website!} target="_blank" rel="noopener noreferrer">{a.website!.replace(/^https?:\/\//, "")}</a> : a.website ? <span>{a.website}</span> : <span className="faint">—</span>}</dd>
+                <dt>Google Business Profile</dt><dd>{isHttpUrl(a.gbp_url) ? <a href={a.gbp_url!} target="_blank" rel="noopener noreferrer">Open listing</a> : <span className="faint">—</span>}</dd>
                 <dt>Industry</dt><dd>{a.industry === "Other (specify)" ? a.industry_other : a.industry}</dd>
               </dl>
             </div>

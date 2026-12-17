@@ -6,7 +6,8 @@ import { encrypt, decrypt } from "@/lib/crypto";
 import { CHECK_STATUS, itemLabel, type CheckStatus } from "@/lib/constants";
 import { canOpenLogins } from "@/lib/perms";
 import { notifySlack } from "@/lib/slack";
-import { sessionPassed } from "@/lib/mfa";
+import { notify, requireMember } from "@/lib/session";
+import { cleanUrl } from "@/lib/urls";
 
 async function teamFor(accountId: string) {
   const supabase = await createClient();
@@ -37,7 +38,7 @@ export async function saveChecklistItem(accountId: string, itemKey: string, form
   if (!me || me.role === "sales") throw new Error("Not allowed");
   const status = String(formData.get("status")) as CheckStatus;
   const note = String(formData.get("note") ?? "");
-  const external_link = String(formData.get("external_link") ?? "").trim();
+  const external_link = cleanUrl(String(formData.get("external_link") ?? ""), "Link");
   const { data: cur } = await supabase.from("checklist_items").select("status, note, external_link").eq("account_id", accountId).eq("item_key", itemKey).maybeSingle();
   const { error } = await supabase.from("checklist_items").upsert({ account_id: accountId, item_key: itemKey, status, note, external_link, updated_by: me.id, updated_at: new Date().toISOString() });
   if (error) throw new Error(error.message);
@@ -48,7 +49,7 @@ export async function saveChecklistItem(accountId: string, itemKey: string, form
   // login (vault) fields: only when the caller is on the account team
   const team = await teamFor(accountId);
   if (team && canOpenLogins(me, team) && formData.has("login_url")) {
-    const login_url = String(formData.get("login_url") ?? "").trim();
+    const login_url = cleanUrl(String(formData.get("login_url") ?? ""), "Login page");
     const username = String(formData.get("username") ?? "").trim();
     const password = String(formData.get("password") ?? "");
     const keep = formData.get("password_unchanged") === "1";
@@ -75,10 +76,9 @@ export type RevealResult = { url: string; username: string; password: string };
 
 /** Decrypts a stored login for an allowed caller and writes the audit row. Never cached. */
 export async function revealLogin(accountId: string, itemKey: string, action: "revealed the password" | "copied the password" | "copied the username" | "opened the login page"): Promise<RevealResult> {
-  const me = await getProfile();
-  if (!me) throw new Error("Not signed in");
-  // the decrypt below uses the service role, so check two-step verification here explicitly as well
-  if (!(await sessionPassed())) throw new Error("Finish two-step verification first");
+  // the decrypt below uses the service role, so check active + two-step verification here explicitly as well
+  const me = await requireMember();
+  if (!me.active) throw new Error("Not signed in");
   const team = await teamFor(accountId);
   if (!team || !canOpenLogins(me, team)) throw new Error("Only the account team and admins can open this login");
   const admin = createAdminClient();
@@ -91,7 +91,7 @@ export async function revealLogin(accountId: string, itemKey: string, action: "r
 
 export async function addNote(accountId: string, formData: FormData) {
   const supabase = await createClient();
-  const me = await getProfile();
+  const me = await requireMember();
   if (!me || me.role === "sales") throw new Error("Not allowed");
   const body = String(formData.get("body") ?? "").trim();
   if (!body) return;
@@ -106,7 +106,7 @@ export async function addNote(accountId: string, formData: FormData) {
   if (error) throw new Error(error.message);
   if (kind === "request" && assignee) {
     const team = await teamFor(accountId);
-    await supabase.from("notifications").insert({ user_id: assignee, type: "request", text: `${me.name} assigned you a request on ${team?.business ?? "an account"}`, account_id: accountId });
+    if (team) await notify({ user_id: assignee, type: "request", text: `${me.name} assigned you a request on ${team.business}`, account_id: accountId });
     await notifySlack(`:memo: ${me.name} opened a request on *${team?.business ?? "an account"}*: ${body.slice(0, 140)}`, accountId);
   }
   revalidatePath(`/accounts/${accountId}`);
@@ -140,30 +140,35 @@ export async function setStatus(accountId: string, status: string) {
 
 export async function decideApproval(accountId: string, approve: boolean, reason = "") {
   const supabase = await createClient();
-  const me = await getProfile();
+  const me = await requireMember();
   if (!me || me.role !== "admin") throw new Error("Admins only");
   const { data: a } = await supabase.from("accounts").select("business, approval_requested_by").eq("id", accountId).single();
   const { error } = await supabase.from("accounts").update({ approval: approve ? "approved" : "rejected", approval_decided_by: me.id, approval_decided_at: new Date().toISOString(), approval_reason: approve ? null : reason }).eq("id", accountId);
   if (error) throw new Error(error.message);
   await logChange(accountId, "Approval", approve ? "Approved" : "Rejected", "", approve ? "" : reason);
   await notifySlack(`${approve ? ":white_check_mark:" : ":x:"} ${me.name} ${approve ? "approved" : "rejected"} *${a?.business ?? "an account"}*${reason ? `: ${reason}` : ""}`, accountId);
-  if (a?.approval_requested_by) await supabase.from("notifications").insert({ user_id: a.approval_requested_by, type: "approval", text: `${me.name} ${approve ? "approved" : "rejected"} ${a.business}${reason ? `: ${reason}` : ""}`, account_id: accountId });
+  if (a?.approval_requested_by) await notify({ user_id: a.approval_requested_by, type: "approval", text: `${me.name} ${approve ? "approved" : "rejected"} ${a.business}${reason ? `: ${reason}` : ""}`, account_id: accountId });
   revalidatePath(`/accounts/${accountId}`);
   revalidatePath("/dashboard");
 }
 
+/** Resubmit a rejected account: only the person who asked for approval, or an admin. */
 export async function resubmit(accountId: string) {
   const supabase = await createClient();
   const me = await getProfile();
   if (!me) throw new Error("Not signed in");
-  await supabase.from("accounts").update({ approval: "pending", approval_requested_by: me.id, approval_requested_at: new Date().toISOString(), approval_reason: null }).eq("id", accountId);
+  const { data: a } = await supabase.from("accounts").select("approval, approval_requested_by").eq("id", accountId).maybeSingle();
+  if (!a || a.approval !== "rejected") throw new Error("Only a rejected account can be resubmitted");
+  if (me.role !== "admin" && a.approval_requested_by !== me.id) throw new Error("Only the person who asked for approval can resubmit");
+  const { error } = await supabase.from("accounts").update({ approval: "pending", approval_requested_at: new Date().toISOString(), approval_reason: null }).eq("id", accountId);
+  if (error) throw new Error(error.message);
   await logChange(accountId, "Approval", "Resubmitted for approval");
   revalidatePath(`/accounts/${accountId}`);
 }
 
 export async function saveTeam(accountId: string, formData: FormData) {
   const supabase = await createClient();
-  const me = await getProfile();
+  const me = await requireMember();
   if (!me || !["admin", "lead"].includes(me.role)) throw new Error("Admins and team leads only");
   const cs_id = String(formData.get("cs_id") ?? "") || null;
   const lead_id = String(formData.get("lead_id") ?? "") || null;
@@ -185,7 +190,7 @@ export async function saveTeam(accountId: string, formData: FormData) {
   const newIds = new Set([cs_id, ...rows.map((r) => r.user_id)].filter(Boolean) as string[]);
   const oldIds = new Set([before?.cs_id, ...((before?.backend as unknown as { user_id: string }[]) ?? []).map((b) => b.user_id)].filter(Boolean) as string[]);
   const added = [...newIds].filter((id) => !oldIds.has(id) && id !== me.id);
-  if (added.length) await supabase.from("notifications").insert(added.map((user_id) => ({ user_id, type: "assigned", text: `${me.name} assigned you to ${before?.business ?? "an account"}`, account_id: accountId })));
+  if (added.length) await notify(added.map((user_id) => ({ user_id, type: "assigned", text: `${me.name} assigned you to ${before?.business ?? "an account"}`, account_id: accountId })));
   revalidatePath(`/accounts/${accountId}`);
 }
 
@@ -224,23 +229,45 @@ export async function addUpsell(accountId: string, formData: FormData) {
   revalidatePath(`/accounts/${accountId}`);
 }
 
-export async function uploadReport(accountId: string, formData: FormData) {
-  const supabase = await createClient();
-  const me = await getProfile();
-  if (!me || !["admin", "backend"].includes(me.role)) throw new Error("Not allowed");
-  const month = String(formData.get("month")); // yyyy-mm
-  const file = formData.get("file") as File | null;
-  if (!file || file.type !== "application/pdf") throw new Error("Upload a PDF");
-  const path = `${accountId}/${month}.pdf`;
-  const { error } = await supabase.storage.from("reports").upload(path, file, { upsert: true, contentType: "application/pdf" });
-  if (error) throw new Error(error.message);
-  const { error: e2 } = await supabase.from("reports").upsert({ account_id: accountId, month: month + "-01", file_path: path, file_name: file.name, uploaded_by: me.id, uploaded_at: new Date().toISOString() });
-  if (e2) throw new Error(e2.message);
-  await logChange(accountId, "Reports", `Report uploaded`, "", month);
-  const t0 = await teamFor(accountId);
-  await notifySlack(`:page_facing_up: ${me.name} uploaded the ${month} report for *${t0?.business ?? "an account"}*`, accountId);
+// Report PDFs go straight from the browser to storage (no size limit from the app server): the server checks
+// permission and hands out a one-time upload ticket, the browser uploads, then the server checks the file
+// really is a PDF and records it.
+const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+async function reportUploader(accountId: string, month: string) {
+  const me = await requireMember();
+  if (!["admin", "backend"].includes(me.role)) throw new Error("Only admins and the account's backend team upload reports");
+  if (!MONTH_RE.test(month)) throw new Error("Pick the month the report covers");
   const team = await teamFor(accountId);
-  if (team?.cs_id && team.cs_id !== me.id) await supabase.from("notifications").insert({ user_id: team.cs_id, type: "report", text: `${me.name} uploaded the ${month} report for ${team.business}`, account_id: accountId });
+  if (!team) throw new Error("Account not found");
+  if (me.role !== "admin" && !team.backend.some((b) => b.user_id === me.id)) throw new Error("Only the account's backend team uploads reports");
+  return { me, team, path: `${accountId}/${month}.pdf` };
+}
+
+export async function startReportUpload(accountId: string, month: string): Promise<{ path: string; token: string }> {
+  const { path } = await reportUploader(accountId, month);
+  const { data, error } = await createAdminClient().storage.from("reports").createSignedUploadUrl(path, { upsert: true });
+  if (error || !data) throw new Error(error?.message ?? "Could not start the upload");
+  return { path: data.path, token: data.token };
+}
+
+export async function finishReportUpload(accountId: string, month: string, fileName: string) {
+  const { me, team, path } = await reportUploader(accountId, month);
+  const admin = createAdminClient();
+  // the file must start with %PDF-
+  const { data: signed } = await admin.storage.from("reports").createSignedUrl(path, 60);
+  const head = signed ? await fetch(signed.signedUrl, { headers: { Range: "bytes=0-4" }, cache: "no-store" }).then((r) => (r.ok ? r.text() : ""), () => "") : "";
+  if (!head.startsWith("%PDF-")) {
+    await admin.storage.from("reports").remove([path]);
+    throw new Error("That file is not a PDF");
+  }
+  const supabase = await createClient();
+  const name = fileName.replace(/[\u0000-\u001f]/g, "").slice(0, 200) || `${month}.pdf`;
+  const { error } = await supabase.from("reports").upsert({ account_id: accountId, month: month + "-01", file_path: path, file_name: name, uploaded_by: me.id, uploaded_at: new Date().toISOString() });
+  if (error) throw new Error(error.message);
+  await logChange(accountId, "Reports", `Report uploaded`, "", month);
+  await notifySlack(`:page_facing_up: ${me.name} uploaded the ${month} report for *${team.business}*`, accountId);
+  if (team.cs_id && team.cs_id !== me.id) await notify({ user_id: team.cs_id, type: "report", text: `${me.name} uploaded the ${month} report for ${team.business}`, account_id: accountId });
   revalidatePath(`/accounts/${accountId}`);
 }
 

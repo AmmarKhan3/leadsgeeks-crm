@@ -8,6 +8,7 @@ import { NavLink } from "@/components/nav-link";
 import { MoneyToggle } from "@/components/money";
 import { AppShell } from "@/components/shell";
 import { mfaState } from "@/lib/mfa";
+import { loginName } from "@/lib/usernames";
 
 async function markAllRead() {
   "use server";
@@ -21,23 +22,11 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // second line of defence behind the proxy: nothing renders until two-step verification has passed
   const mfa = await mfaState();
   if (mfa.state === "signed-out") redirect("/login");
+  if (mfa.state === "inactive") redirect("/deactivated");
   if (mfa.state === "setup") redirect("/mfa/setup");
   if (mfa.state === "verify") redirect("/mfa");
   const me = await getProfile();
-  if (!me) redirect("/login");
-  if (!me.active) {
-    return (
-      <div className="min-h-screen flex items-center justify-center p-6">
-        <div className="card card-b max-w-sm text-center">
-          <h2 className="text-xl mb-2">Account deactivated</h2>
-          <p className="muted">Ask an admin to reactivate your access.</p>
-          <form action={signOut} className="mt-4">
-            <button className="btn">Sign out</button>
-          </form>
-        </div>
-      </div>
-    );
-  }
+  if (!me) redirect("/deactivated");
   const p = perms(me.role);
   const supabase = await createClient();
   const [{ count: accountCount }, { data: notifs }] = await Promise.all([
@@ -68,7 +57,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   return (
     <AppShell
       nav={nav}
-      me={{ name: me.name, email: me.email, role: me.role }}
+      me={{ name: me.name, email: loginName(me), role: me.role }}
       roleLabel={ROLES[me.role].label}
       signOut={signOut}
       search={{ placeholder: p.seesAll ? "Search all accounts" : "Search my accounts" }}
