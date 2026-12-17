@@ -1,8 +1,9 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
-// Refreshes the Supabase session cookie on every request and keeps
-// signed-out visitors on the login page.
+// Refreshes the Supabase session cookie on every request, keeps signed-out visitors on the login page,
+// and sends signed-in users who have not passed two-step verification to /mfa (or /mfa/setup when they
+// have no authenticator yet). The database enforces the same rule through mfa_ok() in every policy.
 export async function proxy(request: NextRequest) {
   let response = NextResponse.next({ request });
   const supabase = createServerClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
@@ -24,17 +25,29 @@ export async function proxy(request: NextRequest) {
 
   const path = request.nextUrl.pathname;
   const isPublic = path.startsWith("/login") || path.startsWith("/auth") || path.startsWith("/reset-password");
-  if (!user && !isPublic) {
+  const go = (pathname: string, next?: string) => {
     const url = request.nextUrl.clone();
-    url.pathname = "/login";
-    url.searchParams.set("next", path);
-    return NextResponse.redirect(url);
-  }
-  if (user && path === "/login") {
-    const url = request.nextUrl.clone();
-    url.pathname = "/dashboard";
+    url.pathname = pathname;
     url.search = "";
-    return NextResponse.redirect(url);
+    if (next) url.searchParams.set("next", next);
+    const r = NextResponse.redirect(url);
+    response.cookies.getAll().forEach((c) => r.cookies.set(c));
+    return r;
+  };
+  if (!user) {
+    if (isPublic) return response;
+    return go("/login", path.startsWith("/mfa") ? undefined : path);
+  }
+  if (path === "/login") return go("/dashboard");
+  if (isPublic || path.startsWith("/mfa")) return response;
+
+  // two-step verification gate
+  const hasFactor = (user.factors ?? []).some((f) => f.factor_type === "totp" && f.status === "verified");
+  if (!hasFactor) return go("/mfa/setup", path);
+  const { data: aal } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+  if (aal?.currentLevel !== "aal2") {
+    const { data: ok } = await supabase.rpc("mfa_ok");
+    if (ok !== true) return go("/mfa", path);
   }
   return response;
 }

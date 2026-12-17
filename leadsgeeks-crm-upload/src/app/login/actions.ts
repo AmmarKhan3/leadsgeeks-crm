@@ -1,6 +1,7 @@
 "use server";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { safeNext } from "@/lib/mfa";
 
 export async function signIn(formData: FormData) {
   const email = String(formData.get("email") ?? "").trim().toLowerCase();
@@ -17,7 +18,8 @@ export async function signIn(formData: FormData) {
 
   const { error } = await supabase.auth.signInWithPassword({ email, password });
   if (error) redirect("/login?error=" + encodeURIComponent("Wrong email or password."));
-  redirect(next.startsWith("/") ? next : "/dashboard");
+  // second step next: /mfa decides between the code screen, setup and a trusted browser
+  redirect(`/mfa?next=${encodeURIComponent(safeNext(next))}`);
 }
 
 export async function signOut() {

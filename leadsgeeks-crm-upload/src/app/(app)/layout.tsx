@@ -7,6 +7,7 @@ import { signOut } from "@/app/login/actions";
 import { NavLink } from "@/components/nav-link";
 import { MoneyToggle } from "@/components/money";
 import { AppShell } from "@/components/shell";
+import { mfaState } from "@/lib/mfa";
 
 async function markAllRead() {
   "use server";
@@ -17,6 +18,11 @@ async function markAllRead() {
 }
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
+  // second line of defence behind the proxy: nothing renders until two-step verification has passed
+  const mfa = await mfaState();
+  if (mfa.state === "signed-out") redirect("/login");
+  if (mfa.state === "setup") redirect("/mfa/setup");
+  if (mfa.state === "verify") redirect("/mfa");
   const me = await getProfile();
   if (!me) redirect("/login");
   if (!me.active) {

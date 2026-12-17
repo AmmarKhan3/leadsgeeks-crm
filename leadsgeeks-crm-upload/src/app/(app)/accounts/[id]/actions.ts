@@ -6,6 +6,7 @@ import { encrypt, decrypt } from "@/lib/crypto";
 import { CHECK_STATUS, itemLabel, type CheckStatus } from "@/lib/constants";
 import { canOpenLogins } from "@/lib/perms";
 import { notifySlack } from "@/lib/slack";
+import { sessionPassed } from "@/lib/mfa";
 
 async function teamFor(accountId: string) {
   const supabase = await createClient();
@@ -26,7 +27,7 @@ export async function setChecklistStatus(accountId: string, itemKey: string, sta
   const { data: cur } = await supabase.from("checklist_items").select("status").eq("account_id", accountId).eq("item_key", itemKey).maybeSingle();
   const { error } = await supabase.from("checklist_items").upsert({ account_id: accountId, item_key: itemKey, status, updated_by: me.id, updated_at: new Date().toISOString() });
   if (error) throw new Error(error.message);
-  if (cur && cur.status !== status) await logChange(accountId, "Access", itemLabel(itemKey), CHECK_STATUS[cur.status as CheckStatus].label, CHECK_STATUS[status].label);
+  if (!cur || cur.status !== status) await logChange(accountId, "Access", itemLabel(itemKey), cur ? CHECK_STATUS[cur.status as CheckStatus].label : "", CHECK_STATUS[status].label);
   revalidatePath(`/accounts/${accountId}`);
 }
 
@@ -76,6 +77,8 @@ export type RevealResult = { url: string; username: string; password: string };
 export async function revealLogin(accountId: string, itemKey: string, action: "revealed the password" | "copied the password" | "copied the username" | "opened the login page"): Promise<RevealResult> {
   const me = await getProfile();
   if (!me) throw new Error("Not signed in");
+  // the decrypt below uses the service role, so check two-step verification here explicitly as well
+  if (!(await sessionPassed())) throw new Error("Finish two-step verification first");
   const team = await teamFor(accountId);
   if (!team || !canOpenLogins(me, team)) throw new Error("Only the account team and admins can open this login");
   const admin = createAdminClient();

@@ -2,6 +2,7 @@
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { createClient, getProfile } from "@/lib/supabase/server";
+import { neededItems } from "@/lib/constants";
 
 const LABELS: Record<string, string> = {
   business: "Business name", industry: "Industry", industry_other: "Industry (other)", phone: "Phone", email: "Email", street: "Street", city: "City",
@@ -63,6 +64,20 @@ export async function updateAccount(accountId: string, formData: FormData) {
       await supabase.from("account_contacts").delete().eq("id", c.id);
       changes.push({ account_id: accountId, by: me.id, area: "Contacts", text: `Contact removed`, from_value: c.name, to_value: "" });
     }
+  }
+  // services or platform changed: items that are now needed and were not before go on the checklist as Pending
+  const wasNeeded = new Set(neededItems(before.services as string[], before.platform as string).map((i) => i.key));
+  const nowNeeded = neededItems(next.services as string[], String(next.platform)).filter((i) => !wasNeeded.has(i.key));
+  if (nowNeeded.length) {
+    const keys = nowNeeded.map((i) => i.key);
+    const { data: existing } = await supabase.from("checklist_items").select("item_key, status").eq("account_id", accountId).in("item_key", keys);
+    const have = new Map((existing ?? []).map((r) => [r.item_key as string, r.status as string]));
+    const missing = keys.filter((k) => !have.has(k));
+    const wasOff = keys.filter((k) => have.get(k) === "none");
+    if (missing.length) await supabase.from("checklist_items").insert(missing.map((item_key) => ({ account_id: accountId, item_key, status: "pending", updated_by: me.id })));
+    if (wasOff.length) await supabase.from("checklist_items").update({ status: "pending", updated_by: me.id, updated_at: new Date().toISOString() }).eq("account_id", accountId).in("item_key", wasOff);
+    const added = [...missing, ...wasOff];
+    if (added.length) changes.push({ account_id: accountId, by: me.id, area: "Access", text: "Checklist items added", from_value: "", to_value: nowNeeded.filter((i) => added.includes(i.key)).map((i) => i.label).join(", ") });
   }
   if (changes.length) await supabase.from("change_log").insert(changes);
   revalidatePath(`/accounts/${accountId}`);

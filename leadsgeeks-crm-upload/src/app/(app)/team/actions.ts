@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { getProfile, createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { ROLES } from "@/lib/constants";
+import { logSecurity, resetMfa, sessionPassed } from "@/lib/mfa";
 
 async function requireAdmin() {
   const me = await getProfile();
@@ -43,5 +44,15 @@ export async function setActive(userId: string, active: boolean) {
   const supabase = await createClient();
   const { error } = await supabase.from("profiles").update({ active }).eq("id", userId);
   if (error) throw new Error(error.message);
+  revalidatePath("/team");
+}
+
+/** Admin: remove a member's authenticator and backup codes. They set it up again at next sign-in. */
+export async function resetMemberMfa(userId: string) {
+  const me = await requireAdmin();
+  if (!(await sessionPassed())) throw new Error("Finish two-step verification first");
+  await resetMfa(userId);
+  await logSecurity(userId, `two-step verification reset by ${me.name}`, me.id);
+  await createAdminClient().from("notifications").insert({ user_id: userId, type: "security", text: `${me.name} reset your two-step verification. You'll set it up again at your next sign-in.` });
   revalidatePath("/team");
 }

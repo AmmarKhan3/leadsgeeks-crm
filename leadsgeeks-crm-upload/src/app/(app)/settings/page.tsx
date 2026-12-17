@@ -7,6 +7,9 @@ import { Pill, PageHead, Switch } from "@/components/ui";
 import { Icon } from "@/components/icons";
 import { Money, MoneySwitch } from "@/components/money";
 import { PageTitle } from "@/components/page-title";
+import { backupCodesLeft, changePassword, emailEnabled, verifiedTotp } from "@/lib/mfa";
+import { fmtDate, fmtDateTime } from "@/lib/format";
+import { MfaButtons } from "./mfa";
 
 export const metadata = { title: "Settings" };
 
@@ -19,8 +22,11 @@ async function saveProfile(formData: FormData) {
   const pw = String(formData.get("password") ?? "");
   if (pw) {
     if (pw.length < 10) redirect("/settings?error=" + encodeURIComponent("Password needs at least 10 characters."));
-    const { error } = await supabase.auth.updateUser({ password: pw });
-    if (error) redirect("/settings?error=" + encodeURIComponent(error.message));
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    const error = user ? await changePassword(supabase, user, pw) : "Not signed in";
+    if (error) redirect("/settings?error=" + encodeURIComponent(error));
   }
   revalidatePath("/", "layout");
   redirect("/settings?msg=Saved");
@@ -43,6 +49,15 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   const { data: slack } = await supabase.from("app_settings").select("value").eq("key", "slack").maybeSingle();
   const sv = (slack?.value ?? {}) as { channel?: string; enabled?: boolean };
   const hook = !!process.env.SLACK_WEBHOOK_URL;
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  const factor = verifiedTotp(user);
+  const [left, { data: signIns }] = await Promise.all([
+    backupCodesLeft(me.id),
+    supabase.from("security_log").select("text, at").eq("user_id", me.id).order("at", { ascending: false }).limit(5),
+  ]);
+  const canEmail = emailEnabled();
   return (
     <>
       <PageTitle title="Settings" />
@@ -62,9 +77,34 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
             </div>
           </form>
           <div className="card">
+            <div className="card-h"><Icon n="lock" size={18} /><h3>Two-step verification</h3>{factor ? <Pill tone="ok" plain>On</Pill> : <Pill tone="warn" plain>Not set up</Pill>}</div>
+            <div className="card-b stack" style={{ gap: 12 }}>
+              {factor ? (
+                <>
+                  <div className="small"><b>Authenticator app</b> · on since {fmtDate(factor.created_at)} · backup email <span className="mono">{me.email}</span>{canEmail ? "" : " (not set up yet)"} · {left} of 8 backup codes left</div>
+                  <p className="small muted" style={{ margin: 0 }}>Required for everyone. Each sign-in needs your password and a code from Google Authenticator; if your phone is unavailable, a code is emailed to your work address or a backup code works once. Trusted browsers skip the code for 30 days.</p>
+                  <MfaButtons />
+                </>
+              ) : (
+                <p className="small muted" style={{ margin: 0 }}>Two-step verification is required for everyone. You&apos;ll be asked to set it up with Google Authenticator the next time you sign in.</p>
+              )}
+              {me.role === "admin" && !canEmail ? (
+                <div className="banner warn"><Icon n="info" /><div className="small"><b>Emailed codes are off.</b> Nobody can get a sign-in code by email until a Resend account is connected (RESEND_API_KEY in Vercel, see SETUP.md). Authenticator and backup codes work.</div></div>
+              ) : null}
+              {signIns?.length ? (
+                <>
+                  <div className="eyebrow" style={{ marginTop: 4 }}>Recent sign-ins</div>
+                  <ul className="small muted" style={{ margin: 0, paddingLeft: 18 }}>
+                    {signIns.map((s, i) => <li key={i}>{fmtDateTime(s.at)} · {s.text}</li>)}
+                  </ul>
+                </>
+              ) : null}
+            </div>
+          </div>
+          <div className="card">
             <div className="card-h"><Icon n="lock" size={18} /><h3>Client logins</h3></div>
             <div className="card-b stack" style={{ gap: 12 }}>
-              <p className="small muted">Client logins are stored encrypted with a key that is not in the database. Only the account team (CS owner, team lead, assigned backend) and admins can open one. Every open, reveal and copy is written to the account&apos;s log. Copied passwords clear from your clipboard after 30 seconds, and a revealed password hides again after 20 seconds.</p>
+              <p className="small muted">Client logins are stored encrypted and can only be opened from a session that passed two-step verification. The encryption key is not in the database. Only the account team (CS owner, team lead, assigned backend) and admins can open one. Every open, reveal and copy is written to the account&apos;s log. Copied passwords clear from your clipboard after 30 seconds, and a revealed password hides again after 20 seconds.</p>
             </div>
           </div>
           {p.billing ? (

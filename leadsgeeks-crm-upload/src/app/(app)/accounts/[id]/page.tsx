@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { getProfile, createClient } from "@/lib/supabase/server";
 import { perms, canOpenLogins } from "@/lib/perms";
 import { getAccount, getChecklist, getLoginIndex, listTeam, ownerLabel, ord, type Account } from "@/lib/data";
-import { CHANGE_AREAS, ROLES, type Role } from "@/lib/constants";
+import { CHANGE_AREAS, ROLES, CHECKLIST_ITEMS, neededItems, type Role, type CheckStatus } from "@/lib/constants";
 import { fmtDate, fmtDateTime, monthLabel, thisMonth, lastMonth, daysUntil } from "@/lib/format";
 import { Person, StatusPill, ApprovalChip, Pill, Empty, Avatar, TeamList, Tags, Stat, Banner } from "@/components/ui";
 import { Icon } from "@/components/icons";
@@ -35,7 +35,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
   const live = a.approval === "approved";
   const lm = lastMonth();
 
-  const [checks, logins, { data: reports }, { count: openReqCount }, { count: noteCount }, { count: changeCount }, team] = await Promise.all([
+  const [savedChecks, logins, { data: reports }, { count: openReqCount }, { count: noteCount }, { count: changeCount }, team] = await Promise.all([
     getChecklist(a.id),
     getLoginIndex(a.id),
     supabase.from("reports").select("id, month, file_path, file_name, uploaded_at, uploader:profiles(name)").eq("account_id", a.id).order("month", { ascending: false }),
@@ -44,6 +44,11 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
     supabase.from("change_log").select("id", { count: "exact", head: true }).eq("account_id", a.id),
     p.reassign || tab === "notes" ? listTeam() : Promise.resolve([]),
   ]);
+  // items added to the app after this account was created have no row yet: needed -> pending, otherwise not needed
+  const neededKeys = new Set(neededItems(a.services, a.platform).map((i) => i.key));
+  const checks = CHECKLIST_ITEMS.map(
+    (it) => savedChecks.find((c) => c.item_key === it.key) ?? { item_key: it.key, status: (neededKeys.has(it.key) ? "pending" : "none") as CheckStatus, note: "", external_link: "", updated_at: "", updated_by: null, updater: null },
+  );
   const rel = checks.filter((c) => c.status !== "none");
   const have = rel.filter((c) => c.status === "have").length;
   const requested = rel.filter((c) => c.status === "requested").length;

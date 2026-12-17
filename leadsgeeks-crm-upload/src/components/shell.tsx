@@ -115,7 +115,7 @@ function UserMenu({ me, roleLabel, signOut }: { me: { name: string; email: strin
   );
 }
 
-const NOTIF_ICON: Record<string, string> = { assignment: "users", assigned: "users", report: "file", note: "message", payment: "dollar", request: "check", mention: "message", approval: "shield", invite: "users" };
+const NOTIF_ICON: Record<string, string> = { assignment: "users", assigned: "users", report: "file", note: "message", payment: "dollar", request: "check", mention: "message", approval: "shield", invite: "users", security: "lock" };
 
 function Bell({ notifications, unread, markAllRead }: { notifications: Notif[]; unread: number; markAllRead: () => Promise<void> }) {
   const [open, setOpen] = useState(false);

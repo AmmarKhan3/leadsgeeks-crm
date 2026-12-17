@@ -2,18 +2,13 @@
 import * as XLSX from "xlsx";
 import { createClient, getProfile } from "@/lib/supabase/server";
 import { CHECKLIST_ITEMS, INDUSTRIES, STATUSES, US_STATES, neededItems, type CheckStatus } from "@/lib/constants";
+import { ACCESS_COLS } from "@/lib/import-template";
 
 export type ImportResult = { created: string[]; skipped: { row: number; business: string; reason: string }[]; errors: { row: number; business: string; reason: string }[] };
 
-// template column header (row 2) -> field
-const ACCESS_COLS: [string, string][] = [
-  ["Access: Website / CMS login", "cms"], ["Access: Hosting panel", "hosting"], ["Access: Domain registrar / DNS", "domain"],
-  ["Access: Google Business Profile", "gbp"], ["Access: Google Analytics", "ga"], ["Access: Search Console", "gsc"],
-  ["Access: Facebook / Instagram", "fb"], ["Access: LinkedIn", "linkedin"], ["Access: Yelp", "yelp"], ["Access: Google Ads", "gads"],
-  ["Access: Meta Ads", "mads"], ["Access: Local Services Ads", "lsa"], ["Access: GHL sub-account created", "ghl"], ["Access: AI chat bot", "chatbot"],
-];
 const STATUS_MAP: Record<string, CheckStatus> = { "have it": "have", "set up": "have", yes: "have", requested: "requested", pending: "pending", denied: "denied", removed: "removed", "not needed": "none", no: "none", "": "pending" };
 const OWNER_MAP: Record<string, string> = { leadsgeeks: "us", us: "us", client: "client", "another agency": "agency", "third party": "agency", other: "agency" };
+// rows 1-3 are the title, column headers and hints; data starts on row 4
 
 function cellDate(v: unknown): string | null {
   if (!v) return null;

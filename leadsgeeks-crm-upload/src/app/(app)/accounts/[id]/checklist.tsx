@@ -71,7 +71,7 @@ export function Checklist({ accountId, rows, logins, canEdit, canLogins, website
 
       <div className="b-grid">
         {CHECKLIST_GROUPS.map((g) => {
-          const items = g.items.map((it) => ({ ...it, row: byKey.get(it.key) ?? { item_key: it.key, status: "pending" as CheckStatus, note: "", external_link: "", updated_at: "", updated_by: null, updater: null } }));
+          const items = g.items.map((it) => ({ ...it, row: byKey.get(it.key) ?? { item_key: it.key, status: "none" as CheckStatus, note: "", external_link: "", updated_at: "", updated_by: null, updater: null } }));
           const rel = items.filter((i) => i.row.status !== "none");
           const gHave = rel.filter((i) => i.row.status === "have").length;
           const req = rel.filter((i) => i.row.status === "requested");
@@ -258,7 +258,7 @@ function EditModal({ accountId, itemKey, row, login, canLogins, website, onClose
       >
         <div className="field">
           <label htmlFor="m-status">Status</label>
-          <select id="m-status" name="status" defaultValue={row?.status ?? "pending"}>
+          <select id="m-status" name="status" defaultValue={row?.status ?? "none"}>
             {CHECK_ORDER.map((o) => (
               <option key={o} value={o}>{checkLabel(itemKey, o)}</option>
             ))}

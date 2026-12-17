@@ -3,7 +3,8 @@ import { useState, useTransition } from "react";
 import { ROLES, type Role } from "@/lib/constants";
 import { Icon } from "@/components/icons";
 import { ModalForm } from "@/components/modal";
-import { inviteUser, setRole, setActive } from "./actions";
+import { inviteUser, setRole, setActive, resetMemberMfa } from "./actions";
+import { fmtDate } from "@/lib/format";
 
 const ROLE_HINT = "Customer Success sees billing; Backend uploads reports; Team Lead sees everything except billing; Sales is view-only.";
 
@@ -38,7 +39,7 @@ export function InviteButton() {
           </div>
           <div className="banner info">
             <Icon n="info" />
-            <div className="small">They get an email with a link to set their password.</div>
+            <div className="small">They get an email with a link to set their password, then set up two-step verification with Google Authenticator before they can see anything.</div>
           </div>
         </ModalForm>
       ) : null}
@@ -46,9 +47,11 @@ export function InviteButton() {
   );
 }
 
-export function EditMemberButton({ user, isMe }: { user: { id: string; name: string; email: string; role: Role }; isMe: boolean }) {
+export function EditMemberButton({ user, isMe, mfaSince }: { user: { id: string; name: string; email: string; role: Role }; isMe: boolean; mfaSince: string | null }) {
   const [open, setOpen] = useState(false);
   const [busy, start] = useTransition();
+  const [resetting, startReset] = useTransition();
+  const [mfaMsg, setMfaMsg] = useState("");
   return (
     <>
       <button type="button" className="btn sm ghost" onClick={() => setOpen(true)} title="Edit member">
@@ -75,6 +78,33 @@ export function EditMemberButton({ user, isMe }: { user: { id: string; name: str
               </select>
               <span className="hint">{isMe ? "You can't change your own role." : ROLE_HINT}</span>
             </div>
+          </div>
+          <div className={`banner ${mfaSince ? "info" : "warn"}`} style={{ marginTop: 12 }}>
+            <Icon n="lock" />
+            <div className="small">
+              <b>Two-step verification:</b>{" "}
+              {mfaMsg || (mfaSince ? `on since ${fmtDate(mfaSince)}. Lost phone? Reset it and they set it up again at next sign-in.` : "not set up yet; they will be asked at next sign-in.")}
+            </div>
+            {mfaSince && !mfaMsg ? (
+              <button
+                className="btn sm"
+                type="button"
+                disabled={resetting}
+                style={{ marginLeft: "auto" }}
+                onClick={() =>
+                  startReset(async () => {
+                    try {
+                      await resetMemberMfa(user.id);
+                      setMfaMsg(`reset. ${user.name.split(" ")[0]} will set up two-step verification at next sign-in.`);
+                    } catch (e) {
+                      setMfaMsg((e as Error).message);
+                    }
+                  })
+                }
+              >
+                {resetting ? "Resetting…" : "Reset"}
+              </button>
+            ) : null}
           </div>
         </ModalForm>
       ) : null}

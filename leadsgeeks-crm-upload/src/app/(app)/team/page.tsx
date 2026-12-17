@@ -1,5 +1,7 @@
 import { redirect } from "next/navigation";
 import { getProfile, createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { verifiedTotp } from "@/lib/mfa";
 import { listTeam } from "@/lib/data";
 import { Person, RolePill, PageHead } from "@/components/ui";
 import { Icon } from "@/components/icons";
@@ -33,6 +35,16 @@ export default async function TeamPage({ searchParams }: { searchParams: Promise
   const supabase = await createClient();
   const { data: counts } = await supabase.from("accounts").select("cs_id, sales_id, backend:account_backend(user_id)");
   const all = counts?.length ?? 0;
+  // two-step status per member (auth data, read with the service role after the admin check above)
+  const admin = createAdminClient();
+  const mfaSince = new Map(
+    await Promise.all(
+      team.map(async (u) => {
+        const { data } = await admin.auth.admin.mfa.listFactors({ userId: u.id });
+        return [u.id, verifiedTotp(data)?.created_at ?? null] as const;
+      }),
+    ),
+  );
   const countFor = (id: string) => (counts ?? []).filter((a) => a.cs_id === id || a.sales_id === id || (a.backend as { user_id: string }[]).some((b) => b.user_id === id)).length;
 
   return (
@@ -47,7 +59,7 @@ export default async function TeamPage({ searchParams }: { searchParams: Promise
         <div className="tablewrap">
           <table className="tbl">
             <thead>
-              <tr><th>Member</th><th>Email</th><th>Role</th><th>Accounts</th><th>Status</th><th></th></tr>
+              <tr><th>Member</th><th>Email</th><th>Role</th><th>Accounts</th><th>2-step</th><th>Status</th><th></th></tr>
             </thead>
             <tbody>
               {team.map((u) => (
@@ -56,8 +68,9 @@ export default async function TeamPage({ searchParams }: { searchParams: Promise
                   <td className="muted">{u.email}</td>
                   <td><RolePill role={u.role} /></td>
                   <td className="num">{u.role === "admin" || u.role === "lead" ? <span className="muted">All ({all})</span> : countFor(u.id)}</td>
+                  <td>{mfaSince.get(u.id) ? <span className="pill ok plain">On</span> : <span className="pill warn plain" title="Will be asked at next sign-in">Not set up</span>}</td>
                   <td><ActiveSwitch userId={u.id} active={u.active} isMe={u.id === me.id} /></td>
-                  <td className="r"><EditMemberButton user={u} isMe={u.id === me.id} /></td>
+                  <td className="r"><EditMemberButton user={u} isMe={u.id === me.id} mfaSince={mfaSince.get(u.id) ?? null} /></td>
                 </tr>
               ))}
             </tbody>
@@ -65,7 +78,7 @@ export default async function TeamPage({ searchParams }: { searchParams: Promise
         </div>
       </div>
       <div className="card">
-        <div className="card-h"><h3>What each role can do</h3><span className="muted small">Enforced by the database, not just the screens</span></div>
+        <div className="card-h"><h3>What each role can do</h3><span className="muted small">Enforced by the database, not just the screens. Every role also needs two-step verification.</span></div>
         <div className="tablewrap">
           <table className="tbl compact">
             <thead>

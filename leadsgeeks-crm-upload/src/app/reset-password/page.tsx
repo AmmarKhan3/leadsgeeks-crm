@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { changePassword, mfaState } from "@/lib/mfa";
 import { Icon } from "@/components/icons";
 
 export const metadata = { title: "Set password" };
@@ -9,13 +10,19 @@ async function setPassword(formData: FormData) {
   const password = String(formData.get("password") ?? "");
   if (password.length < 10) redirect("/reset-password?error=" + encodeURIComponent("Use at least 10 characters."));
   const supabase = await createClient();
-  const { error } = await supabase.auth.updateUser({ password });
-  if (error) redirect("/reset-password?error=" + encodeURIComponent(error.message));
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) redirect("/login?error=" + encodeURIComponent("That link is invalid or has expired."));
+  const error = await changePassword(supabase, user, password);
+  if (error) redirect("/reset-password?error=" + encodeURIComponent(error));
   redirect("/dashboard");
 }
 
 export default async function ResetPasswordPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   const sp = await searchParams;
+  // someone who already has an authenticator proves it before choosing a new password
+  if ((await mfaState()).state === "verify") redirect("/mfa?next=/reset-password");
   return (
     <div className="login" style={{ gridTemplateColumns: "1fr" }}>
       <section className="right">

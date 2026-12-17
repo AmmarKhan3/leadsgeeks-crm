@@ -668,3 +668,16 @@ button.key { background: none; border: 0; padding: 0; cursor: pointer; font: inh
 .login-pop .lp-v { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .login-pop .lp-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 6px; border-top: 1px solid var(--line); margin-top: 4px; }
 .b-card { overflow: visible; }
+
+/* ---------- two-step verification ---------- */
+.mfa-who { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); }
+.mfa-who > span { display: flex; flex-direction: column; line-height: 1.2; flex: 1; min-width: 0; }
+.mfa-code { font-family: var(--font-mono); font-size: 24px; letter-spacing: .32em; text-align: center; height: 52px !important; }
+.mfa-alt { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.mfa-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 12px; }
+.mfa-steps li { padding-left: 4px; }
+.qr-wrap { display: flex; gap: 16px; align-items: center; margin-top: 10px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: #fff; }
+.qr { width: 120px; height: 120px; flex: none; fill: var(--ink); }
+.mfa-key { font-size: 15px; letter-spacing: .06em; margin: 2px 0 4px; word-break: break-all; }
+.codes { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 16px; padding: 12px 14px; border: 1px dashed var(--line-strong); border-radius: var(--radius); background: var(--surface-2); font-size: 14px; }
+.login .form .mfa-steps .field { margin-top: 8px; }

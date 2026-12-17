@@ -8,7 +8,7 @@ import { PageTitle } from "@/components/page-title";
 
 export const metadata = { title: "Inbox" };
 
-const ICON: Record<string, string> = { assignment: "users", assigned: "users", report: "file", note: "message", payment: "dollar", request: "check", mention: "message", approval: "shield" };
+const ICON: Record<string, string> = { assignment: "users", assigned: "users", report: "file", note: "message", payment: "dollar", request: "check", mention: "message", approval: "shield", security: "lock" };
 
 async function markAllRead() {
   "use server";
