@@ -1,5 +1,5 @@
 "use client";
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { INDUSTRY_GROUPS, INDUSTRIES, US_STATES, SERVICES, PLATFORMS, STATUSES, STATUS_HELP, CHECKLIST_GROUPS, ACCESS_NEEDS, neededItems, SETUP_KEYS } from "@/lib/constants";
 import type { Profile } from "@/lib/supabase/server";
@@ -26,6 +26,12 @@ export function NewAccountForm({ me, team }: { me: Profile; team: Profile[] }) {
   const [status, setStatus] = useState("Onboarding");
   const [busy, start] = useTransition();
   const [err, setErr] = useState("");
+  // When step 3 was opened: a click that lands on "Create account" sooner than this is the tail of a double-click on Continue.
+  const step3At = useRef(0);
+  const goTo = (n: number) => {
+    if (n === 3) step3At.current = Date.now();
+    setStep(n);
+  };
   const by = (r: string) => team.filter((u) => u.active && u.role === r);
   const needed = neededItems(services, platform);
   const defaultCheck = (k: string) => {
@@ -49,7 +55,13 @@ export function NewAccountForm({ me, team }: { me: Profile; team: Profile[] }) {
 
   return (
     <form
-      action={(fd) => {
+      onSubmit={(e) => {
+        // The account is only ever created by the "Create account" button on step 3. Enter in a field, or a click that
+        // React re-renders onto the Create button (Continue and Create sit in the same spot), must never create it.
+        e.preventDefault();
+        const submitter = (e.nativeEvent as SubmitEvent).submitter;
+        if (step !== 3 || busy || !submitter?.hasAttribute("data-create") || Date.now() - step3At.current < 600) return;
+        const fd = new FormData(e.currentTarget);
         setErr("");
         start(async () => {
           try {
@@ -64,7 +76,7 @@ export function NewAccountForm({ me, team }: { me: Profile; team: Profile[] }) {
     >
       <div className="steps">
         {["Business & contact", "Services & website", "Assign team"].map((l, i) => (
-          <div key={l} className={step === i + 1 ? "on" : step > i + 1 ? "done" : ""} onClick={() => step > i + 1 && setStep(i + 1)} style={step > i + 1 ? { cursor: "pointer" } : undefined}>
+          <div key={l} className={step === i + 1 ? "on" : step > i + 1 ? "done" : ""} onClick={() => step > i + 1 && goTo(i + 1)} style={step > i + 1 ? { cursor: "pointer" } : undefined}>
             <i>{step > i + 1 ? "✓" : i + 1}</i>
             <span>{l}</span>
           </div>
@@ -74,7 +86,7 @@ export function NewAccountForm({ me, team }: { me: Profile; team: Profile[] }) {
 
       <div className="card">
         {/* Step 1 — kept mounted so its values submit with the form */}
-        <div className="card-b" hidden={step !== 1}>
+        <div className="card-b" data-step="1" hidden={step !== 1}>
           <div className="form-grid">
             <div className="field span2">
               <label htmlFor="w-business">Business name</label>
@@ -139,7 +151,7 @@ export function NewAccountForm({ me, team }: { me: Profile; team: Profile[] }) {
         </div>
 
         {/* Step 2 */}
-        <div className="splitb" hidden={step !== 2}>
+        <div className="splitb" data-step="2" hidden={step !== 2}>
           <div className="form">
             <div className="sec">
               <div className="sec-h"><h3>Services for this client</h3><span className="muted small">tick everything we handle for them</span></div>
@@ -232,7 +244,7 @@ export function NewAccountForm({ me, team }: { me: Profile; team: Profile[] }) {
         </div>
 
         {/* Step 3 */}
-        <div className="card-b" hidden={step !== 3}>
+        <div className="card-b" data-step="3" hidden={step !== 3}>
           <div className="stack" style={{ gap: 20 }}>
             <div className="form-grid">
               <div className="field">
@@ -296,14 +308,19 @@ export function NewAccountForm({ me, team }: { me: Profile; team: Profile[] }) {
         </div>
 
         <div className="modal-f" style={{ justifyContent: "space-between" }}>
-          <div>{step > 1 ? <button type="button" className="btn" onClick={() => setStep(step - 1)}>Back</button> : <Link className="btn ghost" href="/accounts">Cancel</Link>}</div>
+          <div>{step > 1 ? <button type="button" className="btn" onClick={() => goTo(step - 1)}>Back</button> : <Link className="btn ghost" href="/accounts">Cancel</Link>}</div>
           <div className="row">
             {step < 3 ? (
-              <button type="button" className="btn primary" onClick={() => { const form = document.getElementById("w-business")?.closest("form"); if (step === 1 && form && !form.reportValidity()) return; setStep(step + 1); }}>
+              <button key="continue" type="button" className="btn primary" onClick={(e) => {
+                // Check only this step's fields: the whole form would also check step 3 (a CS person's required team lead) and refuse.
+                const fields = e.currentTarget.form?.querySelectorAll<HTMLInputElement>(`[data-step="${step}"] :is(input, select, textarea)`) ?? [];
+                for (const el of fields) if (!el.reportValidity()) return;
+                goTo(step + 1);
+              }}>
                 Continue <Icon n="chevron" />
               </button>
             ) : (
-              <button className="btn primary" disabled={busy}><Icon n="check" /> {busy ? "Creating…" : "Create account"}</button>
+              <button key="create" type="submit" data-create="" className="btn primary" disabled={busy}><Icon n="check" /> {busy ? "Creating…" : "Create account"}</button>
             )}
           </div>
         </div>
