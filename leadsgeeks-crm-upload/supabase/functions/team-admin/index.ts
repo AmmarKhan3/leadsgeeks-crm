@@ -11,7 +11,8 @@
 //                  to set their password  -> { invited: email }
 //   update         any of name, role, department; and `email` (with `username` to find them) changes the address
 //                  they sign in with (confirmed at once, no email sent)
-//   resend_invite  email the invitation again (or a set-your-password email once they have signed in)
+//   resend_invite  email the invitation again (worded as the invitation for anyone who never signed in or never
+//                  chose a password; the ordinary reset email for someone who has signed in before)  -> { sent }
 //   deactivate     switch the login off (they keep nothing: the database stops serving them at once)
 //   reactivate     switch it back on
 //   password_link  -> { link }  one-time link to forward privately (they can also use "Forgot password?")
@@ -30,6 +31,9 @@ const ROLES = ["admin", "lead", "cs", "backend", "sales"];
 const DEPARTMENTS = ["Leadership", "Customer Success", "Sales", "Backend", "Development"];
 const ACTIONS = ["create", "update", "resend_invite", "deactivate", "reactivate", "password_link", "reset_2fa", "delete"];
 const USERNAME_RE = /^[a-z0-9]+(\.[a-z0-9]+)*$/;
+// Display-only user_metadata flag: while set, the "Reset password" email reads as the invitation (see
+// supabase/templates). Wording only, never access. Set on invite, cleared by the app when they choose a password.
+const INVITE_FLAG = "crm_invite";
 
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
   auth: { persistSession: false, autoRefreshToken: false },
@@ -141,7 +145,7 @@ Deno.serve(async (req) => {
       if (sameEmail) return json(409, { error: `${email} already has a login.` });
       if (!name || !role || !department) return json(400, { error: "create needs name, role and department." });
       const { data, error } = await admin.auth.admin.inviteUserByEmail(email, {
-        data: { name, username, department },
+        data: { name, username, department, [INVITE_FLAG]: true },
         redirectTo: `${APP_URL}/auth/recover`,
       });
       if (error || !data.user) return json(409, { error: `Could not invite ${email}: ${error?.message ?? "unknown error"}` });
@@ -166,15 +170,29 @@ Deno.serve(async (req) => {
     if (action === "resend_invite") {
       if (!p.active) return json(409, { error: `${who} is deactivated; reactivate first.` });
       if (p.email.endsWith(`@${DOMAIN}`)) return json(409, { error: `${who} has no real email yet: update with { username, email } first.` });
-      const { error } = await admin.auth.admin.inviteUserByEmail(p.email, { data: { name: p.name, username: p.username, department: p.department }, redirectTo: `${APP_URL}/auth/recover` });
-      if (error) {
-        // already confirmed: send the reset-password email instead
+      // Never signed in (or never chose a password): the invitation. Supabase re-sends its "Invite user" email only
+      // while the login is unconfirmed; for a confirmed one the "Reset password" email goes out with the invitation
+      // flag set, so it reads as the invitation (its recovery link is what works for a confirmed login).
+      // Someone who has signed in before gets the ordinary reset email.
+      const { data: au } = await admin.auth.admin.getUserById(p.id);
+      const invitation = !au.user?.last_sign_in_at || au.user?.user_metadata?.[INVITE_FLAG] === true;
+      let sent: "invite" | "reset_as_invite" | "reset" = "reset";
+      if (invitation) {
+        const { error } = await admin.auth.admin.inviteUserByEmail(p.email, { data: { name: p.name, username: p.username, department: p.department, [INVITE_FLAG]: true }, redirectTo: `${APP_URL}/auth/recover` });
+        if (!error) sent = "invite";
+        else {
+          const { error: fErr } = await admin.auth.admin.updateUserById(p.id, { user_metadata: { [INVITE_FLAG]: true } });
+          if (fErr) return json(500, { error: fErr.message });
+          sent = "reset_as_invite";
+        }
+      }
+      if (sent !== "invite") {
         const anon = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, { auth: { persistSession: false, autoRefreshToken: false, flowType: "implicit" } });
         const r = await anon.auth.resetPasswordForEmail(p.email, { redirectTo: `${APP_URL}/auth/recover` });
         if (r.error) return json(r.error.status === 429 ? 429 : 500, { error: r.error.message });
       }
       await log(p.id, action, who);
-      return json(200, { ok: true, action, email: p.email, sent: true });
+      return json(200, { ok: true, action, email: p.email, sent });
     }
 
     if (action === "update") {

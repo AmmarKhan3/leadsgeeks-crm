@@ -7,7 +7,7 @@ For the live project these migrations have already been applied. Any future sche
 Dashboard settings that are not SQL (see `../SETUP.md` section 2 and 4):
 
 - Authentication → Providers → Email: "Allow new users to sign up" **off**. Admins add people from the CRM's Team page (or the team admin agent does). Even if sign-ups were on, a self-made login starts deactivated.
-- Authentication → URL configuration: Site URL = the app URL; add `<app-url>/**` to the redirect list. Email templates (Invite user, Reset password, Change email address): `templates/` and `../SETUP.md` 5a. Custom SMTP through Resend: `../SETUP.md` 9.
+- Authentication → URL configuration: Site URL = the app URL; add `<app-url>/**` to the redirect list. Email templates (Invite user, Reset password, Change email address; subjects in `*.subject.txt`): `templates/` and `../SETUP.md` 5a. The Reset password template reads `{{ .Data.crm_invite }}` (a wording-only user_metadata flag) to word the email as the invitation for people who never chose a password. Custom SMTP through Resend: `../SETUP.md` 9.
 - Project Settings → API Keys: project URL, `anon` key and `service_role` key go into the app's environment variables (see `../.env.example`).
 
 ## Staff logins (email)

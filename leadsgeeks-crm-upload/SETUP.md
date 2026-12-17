@@ -60,7 +60,13 @@ The branded HTML is in `supabase/templates/` and below. Supabase → **Authentic
 </table></td></tr></table></body></html>
 ```
 
-**Reset password** (subject: `Reset your LeadsGeeks CRM password`). Same wording as the one already live, now branded:
+**Reset password**. This box does double duty: for someone who was invited but whose login was already confirmed (for example Ammar Khan, whose email an admin set), **Resend invitation** sends this email worded as the invitation. The CRM marks those people with a wording-only flag (`crm_invite`) and removes it when they choose a password, so everyone who has signed in before gets the ordinary reset email. The link is the same kind in both cases. Paste this into **Subject** exactly as is (the braces are Supabase's template syntax):
+
+```
+{{ if .Data.crm_invite }}You're invited to LeadsGeeks CRM{{ else }}Reset your LeadsGeeks CRM password{{ end }}
+```
+
+and this as the message body:
 
 ```html
 <!doctype html><html><body style="margin:0;padding:0;background:#f4f4f2;font-family:Helvetica,Arial,sans-serif;color:#131313">
@@ -69,11 +75,12 @@ The branded HTML is in `supabase/templates/` and below. Supabase → **Authentic
 <tr><td style="background:#131313;padding:18px 28px;color:#f8f9fa;font-size:18px;font-weight:bold">Leads<span style="color:#FF5F1F">Geeks</span> <span style="font-weight:normal;color:#b9b9b9;font-size:14px">CRM</span></td></tr>
 <tr><td style="height:4px;background:#FF5F1F;line-height:4px;font-size:0">&nbsp;</td></tr>
 <tr><td style="padding:28px">
-<h1 style="margin:0 0 16px;font-size:22px;line-height:1.3;color:#131313">Reset your LeadsGeeks CRM password</h1>
-<p style="margin:0 0 14px;font-size:15px;line-height:1.55">Click the link below to choose a new password. It works once, and only the newest reset email works.</p>
-<p style="margin:24px 0"><a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=recovery" style="display:inline-block;background:#FF5F1F;color:#ffffff;text-decoration:none;font-weight:bold;padding:12px 22px;border-radius:6px">Choose a new password</a></p>
-<p style="margin:0 0 14px;font-size:15px;line-height:1.55">If you didn't ask for this, ignore this email.</p>
-<p style="margin:0 0 14px;font-size:13px;line-height:1.5;color:#777">Button not working? Copy this address into your browser:<br><span style="word-break:break-all">{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=recovery</span></p>
+<h1 style="margin:0 0 16px;font-size:22px;line-height:1.3;color:#131313">{{ if .Data.crm_invite }}Welcome to LeadsGeeks CRM{{ else }}Reset your LeadsGeeks CRM password{{ end }}</h1>
+{{ if .Data.crm_invite }}<p style="margin:0 0 14px;font-size:15px;line-height:1.55">You've been given a login to the LeadsGeeks CRM, where the team keeps every client, their access, reports and billing in one place.</p>
+<p style="margin:0 0 14px;font-size:15px;line-height:1.55">Click below to choose your password. Next you'll set up two-step verification with Google Authenticator (free on the App Store and Google Play), so have your phone ready.</p>{{ else }}<p style="margin:0 0 14px;font-size:15px;line-height:1.55">Click the link below to choose a new password. It works once, and only the newest reset email works.</p>{{ end }}
+<p style="margin:24px 0"><a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=recovery{{ if .Data.crm_invite }}&welcome=1{{ end }}" style="display:inline-block;background:#FF5F1F;color:#ffffff;text-decoration:none;font-weight:bold;padding:12px 22px;border-radius:6px">{{ if .Data.crm_invite }}Set your password{{ else }}Choose a new password{{ end }}</a></p>
+{{ if .Data.crm_invite }}<p style="margin:0 0 14px;font-size:15px;line-height:1.55">The link works once. If it has expired, go to <a href="{{ .SiteURL }}" style="color:#FF5F1F">crm.leadsgeeks.ai</a> and click <b>Forgot password?</b></p>{{ else }}<p style="margin:0 0 14px;font-size:15px;line-height:1.55">If you didn't ask for this, ignore this email.</p>{{ end }}
+<p style="margin:0 0 14px;font-size:13px;line-height:1.5;color:#777">Button not working? Copy this address into your browser:<br><span style="word-break:break-all">{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=recovery{{ if .Data.crm_invite }}&welcome=1{{ end }}</span></p>
 </td></tr>
 <tr><td style="padding:16px 28px;background:#fafafa;color:#777;font-size:12px;line-height:1.5">LeadsGeeks internal CRM · <a href="{{ .SiteURL }}" style="color:#777">crm.leadsgeeks.ai</a></td></tr>
 </table></td></tr></table></body></html>
@@ -175,4 +182,4 @@ The Supabase organization is on Pro, so the database never pauses.
 
 Once sections 5a, 6, 6a and 9 are done: Team → **Add member** → name, **work email**, optional username, department, role → **Send invitation**. They get the "Welcome to LeadsGeeks CRM" invitation, choose a password, set up Google Authenticator and save their backup codes; the CRM then emails them a short welcome with what their role can do. If the email doesn't arrive: **Resend invitation** on their row, or **New sign-in link** to send privately.
 
-Ammar Khan's old login has no real email yet: Team → pencil → enter his email → Save, switch him on, then **Resend invitation**.
+For someone who has never signed in (Ammar Khan included), **Resend invitation** always sends the invitation ("You're invited to LeadsGeeks CRM"), never a password-reset email.

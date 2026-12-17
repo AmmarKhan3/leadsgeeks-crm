@@ -3,6 +3,7 @@ import { createHmac, randomInt, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
 import type { SupabaseClient, User } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
+import { clearInviteFlag } from "@/lib/invite-flag";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isInternalEmail } from "@/lib/usernames";
 
@@ -203,12 +204,14 @@ export const safeNext = (n: unknown) => {
  * exists, so after the app has confirmed the session passed (any method) the change goes through the admin API.
  */
 export async function changePassword(supabase: SupabaseClient, user: User, password: string): Promise<string | null> {
+  // a chosen password ends the invitation: later "Forgot password?" emails read as ordinary resets
+  const clearInvite = clearInviteFlag(user.user_metadata);
   if (!verifiedTotp(user)) {
-    const { error } = await supabase.auth.updateUser({ password });
+    const { error } = await supabase.auth.updateUser({ password, ...(clearInvite ? { data: clearInvite } : {}) });
     return error?.message ?? null;
   }
   if (!(await sessionPassed(supabase))) return "Finish two-step verification first.";
-  const { error } = await createAdminClient().auth.admin.updateUserById(user.id, { password });
+  const { error } = await createAdminClient().auth.admin.updateUserById(user.id, { password, ...(clearInvite ? { user_metadata: clearInvite } : {}) });
   if (!error) await logSecurity(user.id, "changed their password");
   return error?.message ?? null;
 }

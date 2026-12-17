@@ -29,12 +29,13 @@ async function openLink(formData: FormData) {
   redirect(type === "email_change" ? "/settings?msg=email" : "/reset-password");
 }
 
-export default async function ConfirmLinkPage({ searchParams }: { searchParams: Promise<{ token_hash?: string; type?: string }> }) {
+export default async function ConfirmLinkPage({ searchParams }: { searchParams: Promise<{ token_hash?: string; type?: string; welcome?: string }> }) {
   const sp = await searchParams;
   const token_hash = sp.token_hash;
   const type = linkType(sp.type);
   if (!token_hash || !TOKEN_RE.test(token_hash) || !type) redirect("/login?error=link_invalid");
-  const invite = type === "invite";
+  // welcome=1: an invitation sent as a recovery link (the login was already confirmed); same token, invitation words
+  const invite = type === "invite" || (type === "recovery" && sp.welcome === "1");
   const title = invite ? "Welcome to LeadsGeeks CRM" : type === "email_change" ? "Confirm your new email" : "Set your password";
   const text = invite
     ? "You've been invited to the LeadsGeeks CRM. Next you choose your password, then set up two-step verification with Google Authenticator (have your phone ready)."

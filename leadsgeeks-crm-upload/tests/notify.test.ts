@@ -152,3 +152,26 @@ test("welcome email: role in plain words, the address, backup codes, admins to a
   assert.ok(m.text.includes("Your role: Backend"));
   assert.ok(!welcomeEmail({ name: "<b>x</b>", role: "cs", appUrl: APP, admins: [] }).html.includes("<b>x</b>"));
 });
+
+// ---------------------------------------------------------------- invitation vs. reset wording
+
+import { readFileSync } from "node:fs";
+import { needsInvitation, clearInviteFlag } from "../src/lib/invite-flag.ts";
+
+test("invitation: never signed in, or invited and no password yet -> invitation; signed in before -> reset", () => {
+  assert.equal(needsInvitation({ last_sign_in_at: null }), true);
+  assert.equal(needsInvitation({ last_sign_in_at: "2026-12-17T10:00:00Z", user_metadata: { crm_invite: true } }), true);
+  assert.equal(needsInvitation({ last_sign_in_at: "2026-12-17T10:00:00Z", user_metadata: {} }), false);
+  assert.equal(needsInvitation({ last_sign_in_at: "2026-12-17T10:00:00Z", user_metadata: { crm_invite: "yes" } }), false);
+  assert.deepEqual(clearInviteFlag({ crm_invite: true, name: "x" }), { crm_invite: null });
+  assert.equal(clearInviteFlag({ name: "x" }), null);
+});
+
+test("reset template: invitation branch keeps the recovery token type; both branches present", () => {
+  const html = readFileSync(new URL("../supabase/templates/reset-password.html", import.meta.url), "utf8");
+  const subject = readFileSync(new URL("../supabase/templates/reset-password.subject.txt", import.meta.url), "utf8");
+  assert.match(subject, /\{\{ if \.Data\.crm_invite \}\}You're invited to LeadsGeeks CRM\{\{ else \}\}Reset your LeadsGeeks CRM password\{\{ end \}\}/);
+  assert.equal((html.match(/\{\{ if /g) ?? []).length, (html.match(/\{\{ end \}\}/g) ?? []).length);
+  assert.ok(!/type=invite/.test(html), "a confirmed login needs a recovery link");
+  assert.equal((html.match(/&type=recovery\{\{ if \.Data\.crm_invite \}\}&welcome=1\{\{ end \}\}/g) ?? []).length, 2);
+});

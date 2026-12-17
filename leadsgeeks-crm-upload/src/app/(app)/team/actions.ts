@@ -6,7 +6,7 @@ import { ROLES } from "@/lib/constants";
 import { DEPARTMENTS, isInternalEmail, validUsername } from "@/lib/usernames";
 import { logSecurity, resetMfa } from "@/lib/mfa";
 import { notify, requireAdmin } from "@/lib/session";
-import { EMAIL_RE, inviteByEmail, sendPasswordEmail, signInLink } from "@/lib/signin-link";
+import { EMAIL_RE, inviteByEmail, needsInvitation, sendInvitationAgain, sendPasswordEmail, signInLink } from "@/lib/signin-link";
 import { slackDmEnabled } from "@/lib/slack";
 import { resolveSlackId } from "@/lib/notify-core";
 
@@ -71,7 +71,7 @@ export async function addMember(_prev: InviteResult, formData: FormData): Promis
   return { ok: true, email, name, warning: mErr ? `Saved, but the login's details could not be updated to match: ${mErr.message}` : undefined };
 }
 
-/** Resend invitation, for someone who never signed in. Falls back to a "set your password" (reset) email. */
+/** Resend invitation, for someone who never signed in: always the invitation wording (see sendInvitationAgain). */
 export async function resendInvite(userId: string): Promise<InviteResult> {
   try {
     const me = await requireAdmin();
@@ -80,12 +80,13 @@ export async function resendInvite(userId: string): Promise<InviteResult> {
     if (!p) return { ok: false, error: "No such member." };
     if (!p.active) return { ok: false, error: `${p.name} is deactivated. Switch them on first.` };
     if (isInternalEmail(p.email)) return { ok: false, error: `${p.name} has no real email address yet. Add it with the pencil (Edit) first.` };
-    const { error } = await inviteByEmail(p.email, { name: p.name, username: p.username, department: p.department });
-    if (error) {
-      // already confirmed (e.g. the email was set by an admin): send the password email instead
-      const r = await sendPasswordEmail(p.email);
-      if (r.error) return { ok: false, error: r.error.status === 429 ? "An email was sent a moment ago. Wait a minute and try again." : r.error.message };
-    }
+    // never signed in (or never chose a password): the invitation, worded as one even for a confirmed login.
+    // Anyone who has signed in before gets the ordinary "Reset your password" email.
+    const { data: au } = await admin.auth.admin.getUserById(userId);
+    const r = au.user && needsInvitation(au.user)
+      ? await sendInvitationAgain(userId, p.email, { name: p.name, username: p.username, department: p.department })
+      : await sendPasswordEmail(p.email);
+    if (r.error) return { ok: false, error: (r.error as { status?: number }).status === 429 ? "An email was sent a moment ago. Wait a minute and try again." : r.error.message };
     await logSecurity(userId, `invitation re-sent by ${me.name}`, me.id);
     return { ok: true, email: p.email, name: p.name };
   } catch (e) {
