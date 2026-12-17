@@ -1,16 +1,14 @@
 "use server";
 import { redirect } from "next/navigation";
-import { createClient as createPlainClient } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { safeNext, sessionId } from "@/lib/mfa";
 import { internalEmail, isInternalEmail, validUsername } from "@/lib/usernames";
-import { appUrl } from "@/lib/signin-link";
+import { sendPasswordEmail } from "@/lib/signin-link";
 
 /**
- * "Username or email": with an @ it is an email login. Otherwise it is a username: staff logins use the
- * username's internal address, but a person who signs in with a real email (like the CEO) may also type
- * their username, so a profile with that username and a real email signs in with that email.
+ * "Email or username": with an @ it is the email. Otherwise it is a username (an optional alias): the login's
+ * email is looked up from the profile. Old username-only logins used <username>@users.leadsgeeks.internal.
  */
 async function toEmail(login: string): Promise<string | null> {
   if (login.includes("@")) return login;
@@ -35,20 +33,19 @@ export async function signIn(formData: FormData) {
 
 // "Forgot password?" has its own action: React drops a button's name/value when the button
 // carries a server action, so it can't share signIn and tell the two apart.
-// Only email logins can reset by email; username logins get a new sign-in link from an admin.
+// Works with an email or a username. The answer is the same whether or not the login exists.
 export async function requestReset(formData: FormData) {
   const login = String(formData.get("login") ?? "").trim().toLowerCase();
   if (!login) redirect("/login?error=reset_needs_email");
-  if (!login.includes("@") || isInternalEmail(login)) redirect("/login?error=reset_username");
+  const email = await toEmail(login);
+  // a username with no real email behind it (or no such login) gets the same "check your email" answer
+  if (!email || isInternalEmail(email)) redirect("/login?sent=1");
   // No PKCE here: a PKCE link only works in the browser that asked for it (it needs a cookie from that
   // browser), and people open the email on their phone or in their email app. With the recommended email
   // template the link goes to /auth/confirm?token_hash=...; with Supabase's default template Supabase sends
   // the browser to /auth/recover with the tokens after the #. Both work in any browser.
-  const supabase = createPlainClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
-    auth: { flowType: "implicit", persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-  });
-  const { error } = await supabase.auth.resetPasswordForEmail(login, { redirectTo: `${appUrl()}/auth/recover` });
-  // the same answer whether or not the address has a login; only "slow down" is told apart
+  const { error } = await sendPasswordEmail(email);
+  // only "slow down" is told apart
   if (error?.status === 429) redirect("/login?error=reset_too_soon");
   redirect("/login?sent=1");
 }

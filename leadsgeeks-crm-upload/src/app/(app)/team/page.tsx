@@ -6,7 +6,9 @@ import { listTeam } from "@/lib/data";
 import { Person, RolePill, PageHead } from "@/components/ui";
 import { Icon } from "@/components/icons";
 import { PageTitle } from "@/components/page-title";
-import { AddMemberButton, EditMemberButton, ActiveSwitch, SignInLinkButton } from "./widgets";
+import { isInternalEmail } from "@/lib/usernames";
+import { slackDmEnabled } from "@/lib/slack";
+import { AddMemberButton, EditMemberButton, ActiveSwitch, SignInLinkButton, ResendInviteButton } from "./widgets";
 
 export const metadata = { title: "Team" };
 
@@ -24,7 +26,7 @@ const MATRIX: [string, string, string, string, string, string][] = [
   ["View monthly reports", Y, Y, Y, Y, Y],
   ["Billing: MRR, due date, method, upsells", Y, N, Y, N, N],
   ["Add notes", Y, Y, Y, Y, N],
-  ["Manage team, sign-in links & import", Y, N, N, N, N],
+  ["Manage team, invitations & import", Y, N, N, N, N],
 ];
 
 export default async function TeamPage() {
@@ -44,6 +46,11 @@ export default async function TeamPage() {
       }),
     ),
   );
+  // never signed in (show "Resend invitation") and Slack status, read with the service role after the admin check
+  const { data: authUsers } = await admin.auth.admin.listUsers({ perPage: 1000 });
+  const signedIn = new Map((authUsers?.users ?? []).map((u) => [u.id, !!u.last_sign_in_at]));
+  const { data: slackRows } = await admin.from("profiles").select("id, slack_user_id, slack_checked_at");
+  const slackOf = new Map((slackRows ?? []).map((r) => [r.id as string, { id: r.slack_user_id as string | null, checked: r.slack_checked_at as string | null }]));
   const countFor = (id: string) => (counts ?? []).filter((a) => a.cs_id === id || a.sales_id === id || (a.backend as { user_id: string }[]).some((b) => b.user_id === id)).length;
 
   return (
@@ -56,19 +63,22 @@ export default async function TeamPage() {
         <div className="tablewrap">
           <table className="tbl">
             <thead>
-              <tr><th>Member</th><th>Username</th><th>Department</th><th>Role</th><th>Accounts</th><th>2-step</th><th>Status</th><th></th></tr>
+              <tr><th>Member</th><th>Email / username</th><th>Department</th><th>Role</th><th>Accounts</th><th>2-step</th><th>Status</th><th></th></tr>
             </thead>
             <tbody>
               {team.map((u) => (
                 <tr key={u.id}>
                   <td><Person name={u.name} role={u.role} /></td>
-                  <td>{u.username ? <span className="mono">{u.username}</span> : <span className="muted" title="Signs in with an email address">{u.email}</span>}</td>
+                  <td>
+                    {isInternalEmail(u.email) ? <span className="pill warn plain" title="Old username login: add their real email with the pencil">No email yet</span> : <span className="small">{u.email}</span>}
+                    {u.username ? <div className="mono small muted">{u.username}</div> : null}
+                  </td>
                   <td className={u.department ? "" : "faint"}>{u.department ?? "—"}</td>
                   <td><RolePill role={u.role} /></td>
                   <td className="num">{u.role === "admin" || u.role === "lead" ? <span className="muted">All ({all})</span> : countFor(u.id)}</td>
                   <td>{mfaSince.get(u.id) ? <span className="pill ok plain">On</span> : <span className="pill warn plain" title="Will be asked at next sign-in">Not set up</span>}</td>
                   <td><ActiveSwitch userId={u.id} active={u.active} isMe={u.id === me.id} /></td>
-                  <td className="r" style={{ whiteSpace: "nowrap" }}><SignInLinkButton userId={u.id} /><EditMemberButton user={u} isMe={u.id === me.id} mfaSince={mfaSince.get(u.id) ?? null} /></td>
+                  <td className="r" style={{ whiteSpace: "nowrap" }}>{!signedIn.get(u.id) && u.active && !isInternalEmail(u.email) ? <ResendInviteButton userId={u.id} /> : null}<SignInLinkButton userId={u.id} /><EditMemberButton user={u} isMe={u.id === me.id} mfaSince={mfaSince.get(u.id) ?? null} slack={slackOf.get(u.id) ?? { id: null, checked: null }} slackOn={slackDmEnabled()} /></td>
                 </tr>
               ))}
             </tbody>

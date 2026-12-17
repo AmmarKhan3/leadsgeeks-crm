@@ -1,5 +1,6 @@
-// Staff sign in with a username (first.last). Behind the scenes their Supabase login email is
-// <username>@users.leadsgeeks.internal, an address that never receives mail. Shared by browser and server code.
+// Staff sign in with their work email; a username (first.last) is an optional alias the login form also accepts.
+// Old username-only logins used <username>@users.leadsgeeks.internal, an address that never receives mail; new
+// logins never do. Shared by browser and server code.
 
 export const INTERNAL_DOMAIN = "users.leadsgeeks.internal";
 

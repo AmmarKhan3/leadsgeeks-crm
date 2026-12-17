@@ -9,12 +9,14 @@ import { Money, MoneySwitch } from "@/components/money";
 import { PageTitle } from "@/components/page-title";
 import { backupCodesLeft, canEmailCodes, changePassword, emailEnabled, verifiedTotp } from "@/lib/mfa";
 import { isInternalEmail } from "@/lib/usernames";
+import { slackDmEnabled } from "@/lib/slack";
+import { NOTIFY_GROUPS, type NotifyPrefs } from "@/lib/notify-core";
 import { fmtDate, fmtDateTime } from "@/lib/format";
 import { MfaButtons } from "./mfa";
 
 export const metadata = { title: "Settings" };
 
-const MSGS: Record<string, string> = { saved: "Saved" };
+const MSGS: Record<string, string> = { saved: "Saved", email: "Your new email address is confirmed." };
 const ERRORS: Record<string, string> = {
   short: "Password needs at least 10 characters.",
   failed: "That password could not be saved. Try a longer or different one.",
@@ -48,6 +50,18 @@ async function saveSlack(formData: FormData) {
   redirect("/settings?msg=saved");
 }
 
+async function saveNotifications(formData: FormData) {
+  "use server";
+  const me = await getProfile();
+  if (!me) redirect("/login");
+  const prefs: NotifyPrefs = { slack: formData.get("slack") === "1" };
+  for (const g of NOTIFY_GROUPS) prefs[g.key] = formData.get(g.key) === "1";
+  const supabase = await createClient();
+  const { error } = await supabase.from("profiles").update({ notify_prefs: prefs }).eq("id", me.id);
+  if (error) redirect("/settings?error=failed");
+  redirect("/settings?msg=saved");
+}
+
 export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ msg?: string; error?: string }> }) {
   const sp = await searchParams;
   const me = (await getProfile())!;
@@ -56,6 +70,9 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   const { data: slack } = await supabase.from("app_settings").select("value").eq("key", "slack").maybeSingle();
   const sv = (slack?.value ?? {}) as { channel?: string; enabled?: boolean };
   const hook = !!process.env.SLACK_WEBHOOK_URL;
+  const bot = slackDmEnabled();
+  const { data: mine } = await supabase.from("profiles").select("notify_prefs, slack_user_id").eq("id", me.id).maybeSingle();
+  const prefs = (mine?.notify_prefs ?? {}) as NotifyPrefs;
   const {
     data: { user },
   } = await supabase.auth.getUser();
@@ -113,6 +130,17 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
               ) : null}
             </div>
           </div>
+          <form action={saveNotifications} className="card">
+            <div className="card-h"><Icon n="slack" size={18} /><h3>Notifications</h3>{bot ? (mine?.slack_user_id ? <Pill tone="ok" plain>Slack linked</Pill> : null) : <Pill tone="muted" plain>Slack not connected yet</Pill>}</div>
+            <div className="card-b stack" style={{ gap: 14 }}>
+              <p className="small muted" style={{ margin: 0 }}>Everything always shows in your inbox here. Slack messages come privately from the CRM bot, with a link to the account. They never include client passwords or payment amounts.</p>
+              <Switch name="slack" defaultChecked={prefs.slack !== false} label="Send my notifications to Slack" hint="Turn off to get nothing on Slack" />
+              {NOTIFY_GROUPS.map((g) => (
+                <Switch key={g.key} name={g.key} defaultChecked={prefs[g.key] !== false} label={g.label} hint={g.hint} />
+              ))}
+              <div className="row" style={{ justifyContent: "flex-end" }}><button className="btn primary sm">Save</button></div>
+            </div>
+          </form>
           <div className="card">
             <div className="card-h"><Icon n="lock" size={18} /><h3>Client logins</h3></div>
             <div className="card-b stack" style={{ gap: 12 }}>
@@ -132,16 +160,20 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
         <div className="stack">
           {me.role === "admin" ? (
             <form action={saveSlack} className="card">
-              <div className="card-h"><Icon n="slack" size={18} /><h3>Slack</h3>{hook ? <Pill tone="ok" plain>Connected</Pill> : <Pill tone="muted" plain>Not connected</Pill>}</div>
+              <div className="card-h"><Icon n="slack" size={18} /><h3>Slack</h3>{bot ? <Pill tone="ok" plain>Bot connected</Pill> : <Pill tone="muted" plain>Bot not connected</Pill>}</div>
               <div className="card-b stack" style={{ gap: 14 }}>
                 <div className="field">
-                  <label>Incoming webhook URL</label>
-                  <input type="text" value={hook ? "Set in Vercel · hooks.slack.com/services/••••••••" : "Not set"} disabled />
-                  <span className="hint">Create one in Slack → Apps → Incoming Webhooks, then add it in Vercel as SLACK_WEBHOOK_URL and redeploy.</span>
+                  <label>Private messages (CRM bot)</label>
+                  <input type="text" value={bot ? "Set in Vercel · SLACK_BOT_TOKEN ••••••••" : "Not set"} disabled />
+                  <span className="hint">Each person gets their own notifications as a private Slack message. People are matched by their email; fix a mismatch on Team → pencil → Slack member ID. See SETUP.md to connect.</span>
+                </div>
+                <div className="eyebrow">Company channel (optional)</div>
+                <div className="field">
+                  <label>Incoming webhook</label>
+                  <input type="text" value={hook ? "Set in Vercel · SLACK_WEBHOOK_URL ••••••••" : "Not set (off)"} disabled />
                 </div>
                 <div className="field"><label htmlFor="s-chan">Channel</label><input type="text" id="s-chan" name="channel" defaultValue={sv.channel ?? "#client-updates"} /></div>
-                <div className="eyebrow">Post to Slack when</div>
-                <Switch name="enabled" defaultChecked={sv.enabled ?? true} label="An account is created, assigned, approved or gets a report" hint="New accounts, requests, approvals and report uploads" />
+                <Switch name="enabled" defaultChecked={sv.enabled ?? true} label="Post new accounts to the company channel" hint="Only “new account created”; everything else goes to people privately" />
                 <div className="row" style={{ justifyContent: "flex-end" }}><button className="btn primary sm">Save</button></div>
               </div>
             </form>

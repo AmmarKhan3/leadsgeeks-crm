@@ -5,8 +5,9 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { encrypt, decrypt } from "@/lib/crypto";
 import { CHECK_STATUS, itemLabel, type CheckStatus } from "@/lib/constants";
 import { canOpenLogins } from "@/lib/perms";
-import { notifySlack } from "@/lib/slack";
-import { notify, requireMember } from "@/lib/session";
+import { findMentions } from "@/lib/notify-core";
+import { fmtDate } from "@/lib/format";
+import { notify, requireMember, assignmentNotes, type Notification } from "@/lib/session";
 import { cleanUrl } from "@/lib/urls";
 
 async function teamFor(accountId: string) {
@@ -104,10 +105,22 @@ export async function addNote(accountId: string, formData: FormData) {
     assignee: kind === "request" ? assignee : null, due_on: kind === "request" ? due_on : null, status: kind === "request" ? "open" : null,
   });
   if (error) throw new Error(error.message);
-  if (kind === "request" && assignee) {
-    const team = await teamFor(accountId);
-    if (team) await notify({ user_id: assignee, type: "request", text: `${me.name} assigned you a request on ${team.business}`, account_id: accountId });
-    await notifySlack(`:memo: ${me.name} opened a request on *${team?.business ?? "an account"}*: ${body.slice(0, 140)}`, accountId);
+  // Who hears about it: the request's assignee, and anyone @tagged in a team note who can see the account.
+  // The note's text itself is not sent (it may hold things that should stay in the CRM).
+  const team = await teamFor(accountId);
+  if (team) {
+    const out: Notification[] = [];
+    const to = kind === "request" && assignee && assignee !== me.id ? assignee : null;
+    if (to) out.push({ user_id: to, type: "request", text: `${me.name} assigned you a request on ${team.business}${due_on ? ` (due ${fmtDate(due_on)})` : ""}`, account_id: accountId });
+    if (!is_private && body.includes("@")) {
+      const { data: people } = await createAdminClient().from("profiles").select("id, name, username, role").eq("active", true);
+      const { data: acc } = await createAdminClient().from("accounts").select("sales_id").eq("id", accountId).maybeSingle();
+      const canSee = (p: { id: string; role: string }) =>
+        p.role === "admin" || p.role === "lead" || p.id === team.cs_id || p.id === team.lead_id || p.id === acc?.sales_id || team.backend.some((b) => b.user_id === p.id);
+      const tagged = findMentions(body, (people ?? []).filter(canSee)).filter((id) => id !== me.id && id !== to);
+      tagged.forEach((user_id) => out.push({ user_id, type: "mention", text: `${me.name} mentioned you in ${kind === "request" ? "a request" : "a note"} on ${team.business}`, account_id: accountId }));
+    }
+    await notify(out);
   }
   revalidatePath(`/accounts/${accountId}`);
 }
@@ -116,8 +129,13 @@ export async function setRequestDone(accountId: string, noteId: string, done: bo
   const supabase = await createClient();
   const me = await getProfile();
   if (!me || me.role === "sales") throw new Error("Not allowed");
+  const { data: note } = await supabase.from("notes").select("author, kind, status").eq("id", noteId).eq("account_id", accountId).maybeSingle();
   const { error } = await supabase.from("notes").update({ status: done ? "done" : "open", done_at: done ? new Date().toISOString() : null }).eq("id", noteId);
   if (error) throw new Error(error.message);
+  if (done && note?.kind === "request" && note.status !== "done" && note.author !== me.id) {
+    const team = await teamFor(accountId);
+    await notify({ user_id: note.author, type: "request_done", text: `${me.name} marked your request on ${team?.business ?? "an account"} as done`, account_id: accountId });
+  }
   revalidatePath(`/accounts/${accountId}`);
 }
 
@@ -146,8 +164,7 @@ export async function decideApproval(accountId: string, approve: boolean, reason
   const { error } = await supabase.from("accounts").update({ approval: approve ? "approved" : "rejected", approval_decided_by: me.id, approval_decided_at: new Date().toISOString(), approval_reason: approve ? null : reason }).eq("id", accountId);
   if (error) throw new Error(error.message);
   await logChange(accountId, "Approval", approve ? "Approved" : "Rejected", "", approve ? "" : reason);
-  await notifySlack(`${approve ? ":white_check_mark:" : ":x:"} ${me.name} ${approve ? "approved" : "rejected"} *${a?.business ?? "an account"}*${reason ? `: ${reason}` : ""}`, accountId);
-  if (a?.approval_requested_by) await notify({ user_id: a.approval_requested_by, type: "approval", text: `${me.name} ${approve ? "approved" : "rejected"} ${a.business}${reason ? `: ${reason}` : ""}`, account_id: accountId });
+  if (a?.approval_requested_by && a.approval_requested_by !== me.id) await notify({ user_id: a.approval_requested_by, type: "approval", text: `${me.name} ${approve ? "approved" : "rejected"} ${a.business}${reason ? `: ${reason}` : ""}`, account_id: accountId });
   revalidatePath(`/accounts/${accountId}`);
   revalidatePath("/dashboard");
 }
@@ -157,12 +174,14 @@ export async function resubmit(accountId: string) {
   const supabase = await createClient();
   const me = await getProfile();
   if (!me) throw new Error("Not signed in");
-  const { data: a } = await supabase.from("accounts").select("approval, approval_requested_by").eq("id", accountId).maybeSingle();
+  const { data: a } = await supabase.from("accounts").select("business, approval, approval_requested_by").eq("id", accountId).maybeSingle();
   if (!a || a.approval !== "rejected") throw new Error("Only a rejected account can be resubmitted");
   if (me.role !== "admin" && a.approval_requested_by !== me.id) throw new Error("Only the person who asked for approval can resubmit");
   const { error } = await supabase.from("accounts").update({ approval: "pending", approval_requested_at: new Date().toISOString(), approval_reason: null }).eq("id", accountId);
   if (error) throw new Error(error.message);
   await logChange(accountId, "Approval", "Resubmitted for approval");
+  const { data: admins } = await createAdminClient().from("profiles").select("id").eq("role", "admin").eq("active", true);
+  await notify((admins ?? []).filter((ad) => ad.id !== me.id).map((ad) => ({ user_id: ad.id, type: "approval", text: `${me.name} resubmitted ${a.business}, awaiting your approval`, account_id: accountId })));
   revalidatePath(`/accounts/${accountId}`);
 }
 
@@ -178,7 +197,7 @@ export async function saveTeam(accountId: string, formData: FormData) {
     const sp = String(formData.getAll("backend_specialty")[i] ?? "SEO");
     if (u && !rows.some((r) => r.user_id === u && r.specialty === sp)) rows.push({ user_id: String(u), specialty: sp });
   });
-  const { data: before } = await supabase.from("accounts").select("business, cs_id, lead_id, cs:profiles!accounts_cs_id_fkey(name), backend:account_backend(user_id, profile:profiles(name))").eq("id", accountId).single();
+  const { data: before } = await supabase.from("accounts").select("business, cs_id, lead_id, sales_id, backend:account_backend(user_id, specialty)").eq("id", accountId).single();
   const { error } = await supabase.from("accounts").update({ cs_id, lead_id, sales_id }).eq("id", accountId);
   if (error) throw new Error(error.message);
   await supabase.from("account_backend").delete().eq("account_id", accountId);
@@ -187,10 +206,16 @@ export async function saveTeam(accountId: string, formData: FormData) {
     if (e2) throw new Error(e2.message);
   }
   await logChange(accountId, "Team", "Team updated", "", rows.length ? `${rows.length} backend assignment${rows.length === 1 ? "" : "s"}` : "no backend");
-  const newIds = new Set([cs_id, ...rows.map((r) => r.user_id)].filter(Boolean) as string[]);
-  const oldIds = new Set([before?.cs_id, ...((before?.backend as unknown as { user_id: string }[]) ?? []).map((b) => b.user_id)].filter(Boolean) as string[]);
-  const added = [...newIds].filter((id) => !oldIds.has(id) && id !== me.id);
-  if (added.length) await notify(added.map((user_id) => ({ user_id, type: "assigned", text: `${me.name} assigned you to ${before?.business ?? "an account"}`, account_id: accountId })));
+  const oldBackend = (before?.backend as unknown as { user_id: string; specialty: string }[] | undefined) ?? [];
+  const business = before?.business ?? "an account";
+  await notify(
+    assignmentNotes(me, business, accountId, {
+      cs: cs_id !== before?.cs_id ? cs_id : null,
+      lead: lead_id !== before?.lead_id ? lead_id : null,
+      sales: sales_id !== before?.sales_id ? sales_id : null,
+      backend: rows.filter((r) => !oldBackend.some((o) => o.user_id === r.user_id && o.specialty === r.specialty)),
+    }),
+  );
   revalidatePath(`/accounts/${accountId}`);
 }
 
@@ -266,7 +291,6 @@ export async function finishReportUpload(accountId: string, month: string, fileN
   const { error } = await supabase.from("reports").upsert({ account_id: accountId, month: month + "-01", file_path: path, file_name: name, uploaded_by: me.id, uploaded_at: new Date().toISOString() });
   if (error) throw new Error(error.message);
   await logChange(accountId, "Reports", `Report uploaded`, "", month);
-  await notifySlack(`:page_facing_up: ${me.name} uploaded the ${month} report for *${team.business}*`, accountId);
   if (team.cs_id && team.cs_id !== me.id) await notify({ user_id: team.cs_id, type: "report", text: `${me.name} uploaded the ${month} report for ${team.business}`, account_id: accountId });
   revalidatePath(`/accounts/${accountId}`);
 }

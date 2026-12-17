@@ -6,12 +6,11 @@ export const metadata = { title: "Sign in" };
 
 // ?error= carries a code, never text, so a link cannot put its own words on the sign-in page
 const ERRORS: Record<string, string> = {
-  bad_login: "Wrong username or password.",
-  link_invalid: "That link is invalid, has expired, or was replaced by a newer one. Use the newest email only, or ask for a new link (Forgot password? for email logins, an admin for username logins).",
+  bad_login: "Wrong email, username or password.",
+  link_invalid: "That link is invalid, has expired, or was replaced by a newer one. Use the newest email only, or click Forgot password? for a new one.",
   link_other_browser: "That older reset link only works in the browser where you asked for it. Click Forgot password? again and use the new email: it works in any browser.",
   reset_too_soon: "A reset email was sent a moment ago. Wait a minute, then use the newest email.",
-  reset_needs_email: "Enter your email first, then click Forgot password.",
-  reset_username: "Logins with a username can't be reset by email. Ask an admin for a new sign-in link.",
+  reset_needs_email: "Enter your email (or username) first, then click Forgot password.",
 };
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ error?: string; next?: string; sent?: string }> }) {
@@ -39,7 +38,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
         <form action={signIn} className="form">
           <h2>Sign in</h2>
           {sp.error ? <div className="banner bad"><Icon n="alert" /><div>{ERRORS[sp.error] ?? "Something went wrong. Try again."}</div></div> : null}
-          {sp.sent ? <div className="banner info"><Icon n="info" /><div>Check your email for a link to set a new password (it can take a minute, and may land in spam). Only the newest link works: asking again cancels the earlier ones, so wait for the email instead of clicking again.</div></div> : null}
+          {sp.sent ? <div className="banner info"><Icon n="info" /><div>If that login exists, an email with a link to set a new password is on its way (it can take a minute, and may land in spam). Only the newest link works: asking again cancels the earlier ones, so wait for the email instead of clicking again.</div></div> : null}
           <input type="hidden" name="next" value={sp.next ?? "/dashboard"} />
           <LoginFields />
           <p className="small muted" style={{ margin: 0 }}><Icon n="lock" size={13} style={{ display: "inline", verticalAlign: -2 }} /> Two-step verification is required for everyone: after your password you enter a code from Google Authenticator (or one of your backup codes).</p>

@@ -8,7 +8,7 @@ The code lives in the private repository `AmmarKhan3/leadsgeeks-crm`. The app it
 
 ## 2. Supabase (database, logins, report files)
 
-Already done through the Supabase connection: the project `leadsgeeks-crm` exists (US East) and every migration in `supabase/migrations` has been applied, so every table, permission rule and the private `reports` bucket are in place. Staff sign in with usernames; admins add them on the Team page and send each person a one-time sign-in link (see `supabase/README.md`).
+Already done through the Supabase connection: the project `leadsgeeks-crm` exists (US East) and every migration in `supabase/migrations` has been applied, so every table, permission rule and the private `reports` bucket are in place. Staff sign in with their **work email** (a username is optional). An admin adds them on the Team page; they get an invitation email, choose their own password, and reset it themselves with **Forgot password?** (see `supabase/README.md`).
 
 Still to do in the Supabase dashboard (https://supabase.com/dashboard, project `leadsgeeks-crm`):
 
@@ -28,7 +28,7 @@ Copy the output somewhere safe (password manager). This is `LOGIN_ENCRYPTION_KEY
 
 ## 4. Vercel (hosting) — done
 
-Live at https://crm.leadsgeeks.ai (the old https://leadsgeeks-crm.vercel.app still works) on the LeadsGeeks Vercel account (Hobby plan for the trial; upgrade to Pro before full team use). The project builds from the `leadsgeeks-crm-upload` folder of the GitHub repository and redeploys automatically on every push to `main`.
+Live at https://crm.leadsgeeks.ai (the old https://leadsgeeks-crm.vercel.app still works) on the LeadsGeeks Vercel account (Pro plan). The project builds from the `leadsgeeks-crm-upload` folder of the GitHub repository and redeploys automatically on every push to `main`.
 
 Environment variables are set in Vercel → Project → Settings → Environment Variables. The Supabase integration manages the Supabase URL and keys; `LOGIN_ENCRYPTION_KEY` and `NEXT_PUBLIC_APP_URL` were added by hand. Supabase → Authentication → URL Configuration: Site URL `https://crm.leadsgeeks.ai`, redirect URL `https://crm.leadsgeeks.ai/**`. The `team-admin` Edge Function uses its `APP_URL` secret (falls back to `https://crm.leadsgeeks.ai`).
 
@@ -36,24 +36,106 @@ Environment variables are set in Vercel → Project → Settings → Environment
 
 Vercel → Project → Settings → Domains → add `crm.leadsgeeks.ai`, then add the CNAME it shows at your DNS provider. Update `NEXT_PUBLIC_APP_URL` and the Supabase Site URL to the new address.
 
-## 5a. "Forgot password?" email template — recommended
+## 5a. Email templates (invitation, password reset, email change) — needs you
 
-The emailed reset works with Supabase's default template (the link goes through Supabase to `/auth/recover`). The template below is better: the link goes straight to the CRM's "Set your password" page, and the token is used only when the person clicks **Continue**, so email security scanners that open links can't use it up.
+The branded HTML is in `supabase/templates/` and below. Supabase → **Authentication** → **Emails** (Email Templates). For each box: set the subject, replace the whole message body with the HTML, **Save**. `{{ .SiteURL }}` is the Site URL (`https://crm.leadsgeeks.ai`). Each link opens a CRM page with a **Continue** button, so email security scanners that open links can't use the link up.
 
-Supabase → **Authentication** → **Emails** (Email Templates) → **Reset password** → replace the message body with:
+**Invite user** (subject: `You're invited to LeadsGeeks CRM`). This is the "set your password" welcome a new person gets when you add them:
 
 ```html
-<h2>Reset your LeadsGeeks CRM password</h2>
-<p>Click the link below to choose a new password. It works once, and only the newest reset email works.</p>
-<p><a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=recovery">Choose a new password</a></p>
-<p>If you didn't ask for this, ignore this email.</p>
+<!doctype html><html><body style="margin:0;padding:0;background:#f4f4f2;font-family:Helvetica,Arial,sans-serif;color:#131313">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f2;padding:24px 0"><tr><td align="center">
+<table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;background:#ffffff;border-radius:8px;overflow:hidden">
+<tr><td style="background:#131313;padding:18px 28px;color:#f8f9fa;font-size:18px;font-weight:bold">Leads<span style="color:#FF5F1F">Geeks</span> <span style="font-weight:normal;color:#b9b9b9;font-size:14px">CRM</span></td></tr>
+<tr><td style="height:4px;background:#FF5F1F;line-height:4px;font-size:0">&nbsp;</td></tr>
+<tr><td style="padding:28px">
+<h1 style="margin:0 0 16px;font-size:22px;line-height:1.3;color:#131313">Welcome to LeadsGeeks CRM</h1>
+<p style="margin:0 0 14px;font-size:15px;line-height:1.55">You've been given a login to the LeadsGeeks CRM, where the team keeps every client, their access, reports and billing in one place.</p>
+<p style="margin:0 0 14px;font-size:15px;line-height:1.55">Click below to choose your password. Next you'll set up two-step verification with Google Authenticator (free on the App Store and Google Play), so have your phone ready.</p>
+<p style="margin:24px 0"><a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=invite" style="display:inline-block;background:#FF5F1F;color:#ffffff;text-decoration:none;font-weight:bold;padding:12px 22px;border-radius:6px">Set your password</a></p>
+<p style="margin:0 0 14px;font-size:15px;line-height:1.55">The link works once. If it has expired, go to <a href="{{ .SiteURL }}" style="color:#FF5F1F">crm.leadsgeeks.ai</a> and click <b>Forgot password?</b></p>
+<p style="margin:0 0 14px;font-size:13px;line-height:1.5;color:#777">Button not working? Copy this address into your browser:<br><span style="word-break:break-all">{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=invite</span></p>
+</td></tr>
+<tr><td style="padding:16px 28px;background:#fafafa;color:#777;font-size:12px;line-height:1.5">LeadsGeeks internal CRM · <a href="{{ .SiteURL }}" style="color:#777">crm.leadsgeeks.ai</a></td></tr>
+</table></td></tr></table></body></html>
 ```
 
-Subject can stay as is (or "Reset your LeadsGeeks CRM password"). Save. `{{ .SiteURL }}` is the Site URL above (`https://crm.leadsgeeks.ai`).
+**Reset password** (subject: `Reset your LeadsGeeks CRM password`). Same wording as the one already live, now branded:
 
-## 6. Slack (optional)
+```html
+<!doctype html><html><body style="margin:0;padding:0;background:#f4f4f2;font-family:Helvetica,Arial,sans-serif;color:#131313">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f2;padding:24px 0"><tr><td align="center">
+<table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;background:#ffffff;border-radius:8px;overflow:hidden">
+<tr><td style="background:#131313;padding:18px 28px;color:#f8f9fa;font-size:18px;font-weight:bold">Leads<span style="color:#FF5F1F">Geeks</span> <span style="font-weight:normal;color:#b9b9b9;font-size:14px">CRM</span></td></tr>
+<tr><td style="height:4px;background:#FF5F1F;line-height:4px;font-size:0">&nbsp;</td></tr>
+<tr><td style="padding:28px">
+<h1 style="margin:0 0 16px;font-size:22px;line-height:1.3;color:#131313">Reset your LeadsGeeks CRM password</h1>
+<p style="margin:0 0 14px;font-size:15px;line-height:1.55">Click the link below to choose a new password. It works once, and only the newest reset email works.</p>
+<p style="margin:24px 0"><a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=recovery" style="display:inline-block;background:#FF5F1F;color:#ffffff;text-decoration:none;font-weight:bold;padding:12px 22px;border-radius:6px">Choose a new password</a></p>
+<p style="margin:0 0 14px;font-size:15px;line-height:1.55">If you didn't ask for this, ignore this email.</p>
+<p style="margin:0 0 14px;font-size:13px;line-height:1.5;color:#777">Button not working? Copy this address into your browser:<br><span style="word-break:break-all">{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=recovery</span></p>
+</td></tr>
+<tr><td style="padding:16px 28px;background:#fafafa;color:#777;font-size:12px;line-height:1.5">LeadsGeeks internal CRM · <a href="{{ .SiteURL }}" style="color:#777">crm.leadsgeeks.ai</a></td></tr>
+</table></td></tr></table></body></html>
+```
 
-In Slack: Apps → Incoming Webhooks → Add to Slack → pick the channel (for example #client-updates) → copy the webhook URL into Vercel as `SLACK_WEBHOOK_URL` → Redeploy. The CRM then posts new accounts, requests, approvals and report uploads there.
+**Change email address** (subject: `Confirm your new LeadsGeeks CRM email`). Only used if someone changes their own email; when an admin changes it on the Team page it takes effect at once and no email is sent:
+
+```html
+<!doctype html><html><body style="margin:0;padding:0;background:#f4f4f2;font-family:Helvetica,Arial,sans-serif;color:#131313">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f2;padding:24px 0"><tr><td align="center">
+<table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;background:#ffffff;border-radius:8px;overflow:hidden">
+<tr><td style="background:#131313;padding:18px 28px;color:#f8f9fa;font-size:18px;font-weight:bold">Leads<span style="color:#FF5F1F">Geeks</span> <span style="font-weight:normal;color:#b9b9b9;font-size:14px">CRM</span></td></tr>
+<tr><td style="height:4px;background:#FF5F1F;line-height:4px;font-size:0">&nbsp;</td></tr>
+<tr><td style="padding:28px">
+<h1 style="margin:0 0 16px;font-size:22px;line-height:1.3;color:#131313">Confirm your new email address</h1>
+<p style="margin:0 0 14px;font-size:15px;line-height:1.55">Someone asked to change the email of your LeadsGeeks CRM login from {{ .Email }} to <b>{{ .NewEmail }}</b>.</p>
+<p style="margin:24px 0"><a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email_change" style="display:inline-block;background:#FF5F1F;color:#ffffff;text-decoration:none;font-weight:bold;padding:12px 22px;border-radius:6px">Confirm the new address</a></p>
+<p style="margin:0 0 14px;font-size:15px;line-height:1.55">If this wasn't you, don't click, and tell an admin.</p>
+<p style="margin:0 0 14px;font-size:13px;line-height:1.5;color:#777">Button not working? Copy this address into your browser:<br><span style="word-break:break-all">{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email_change</span></p>
+</td></tr>
+<tr><td style="padding:16px 28px;background:#fafafa;color:#777;font-size:12px;line-height:1.5">LeadsGeeks internal CRM · <a href="{{ .SiteURL }}" style="color:#777">crm.leadsgeeks.ai</a></td></tr>
+</table></td></tr></table></body></html>
+```
+
+## 6. Slack private messages (CRM bot) — needs you
+
+Each person gets their own notifications as a private Slack message from a "LeadsGeeks CRM" bot, with an **Open in CRM** button to the exact account: being @tagged in a note, a request assigned to them or done, being put on an account (CS owner, team lead, backend, sales rep), new accounts and approvals, the monthly report, and overdue payments (no amounts, never client passwords). The same notifications always show in the CRM's inbox. People choose which groups they get under Settings → Notifications.
+
+1. https://api.slack.com/apps → **Create New App** → **From a manifest** → pick the LeadsGeeks workspace → paste this (YAML) → **Create**:
+
+```yaml
+display_information:
+  name: LeadsGeeks CRM
+  description: Private notifications from crm.leadsgeeks.ai
+  background_color: "#131313"
+features:
+  bot_user:
+    display_name: LeadsGeeks CRM
+    always_online: true
+oauth_config:
+  scopes:
+    bot:
+      - chat:write
+      - im:write
+      - users:read
+      - users:read.email
+settings:
+  org_deploy_enabled: false
+  socket_mode_enabled: false
+  token_rotation_enabled: false
+```
+
+2. In the app: **Install to Workspace** → **Allow**. Then **OAuth & Permissions** → copy the **Bot User OAuth Token** (starts with `xoxb-`). Don't paste it into chat.
+3. Vercel → project `leadsgeeks-crm` → Settings → Environment Variables → add `SLACK_BOT_TOKEN` = that token (Production, Sensitive) → Save → Redeploy.
+
+People are matched to Slack by their CRM email the first time they have a notification. If someone's Slack email is different: Team → pencil next to them → **Slack member ID** → **Find by email**, or paste their member ID (Slack → their profile → ⋯ → **Copy member ID**).
+
+Optional company channel: if you also want "new account created" posted to a channel, keep (or add) `SLACK_WEBHOOK_URL` (Slack → Apps → Incoming Webhooks). Without it nothing is posted to channels.
+
+## 6a. Daily overdue-payment reminder — needs you (1 variable)
+
+Every day at 9:00 am US Central the CRM checks for payments past their due day with nothing recorded, and reminds the CS owner and the admins once per account per month. To switch it on: Vercel → Environment Variables → add `CRON_SECRET` = any long random text (for example from your password manager's generator; 32+ characters), Production → Save → Redeploy. Vercel uses it to prove the call is its own; without it the reminder never runs.
 
 ## 7. Import your clients
 
@@ -69,18 +151,28 @@ What you do:
 2. **Tell the team** before they next sign in: install Google Authenticator, and save their backup codes when shown.
 3. **If someone loses their phone and their backup codes:** Team → click the pencil next to them → **Reset**. They set it up again at their next sign-in. (If *you* are locked out and no other admin exists, ask Claude to reset you from the database.)
 
-## 9. Email sign-in codes (optional backup) — needs you
+## 9. Email through Resend (invitations, password resets, welcome email, sign-in codes) — needs you
 
-Without this, "Email me a code" is simply hidden; the authenticator app and backup codes still work. Supabase's built-in email is limited to a few messages an hour, so the CRM uses Resend instead.
+Supabase's built-in email sends only a few messages an hour and from a Supabase address, so all CRM email goes through Resend from `crm@leadsgeeks.ai`. Your website and your Fastmail mailboxes are not affected: Resend only adds its own records (on a `send.` / `resend._domainkey` name).
 
-1. Create a free account at https://resend.com (sign up with your work email).
-2. Resend → **Domains** → **Add domain** → `leadsgeeks.ai`. Resend shows 3–4 DNS records. Add them where leadsgeeks.ai's DNS is managed (the same place as your website's domain), then click **Verify** in Resend. It can take up to an hour.
-3. Resend → **API Keys** → **Create API key** (permission: Sending access) → copy it. Don't paste it into chat.
-4. Vercel → project `leadsgeeks-crm` → Settings → Environment Variables → **Add**: name `RESEND_API_KEY`, value = the key, environment Production, mark it Sensitive → Save.
-5. Vercel → Deployments → the top one → ⋯ → **Redeploy**.
+1. Create an account at https://resend.com (your work email).
+2. Resend → **Domains** → **Add domain** → `leadsgeeks.ai` (region US East). Resend shows 3–4 DNS records (an MX and a TXT on `send.leadsgeeks.ai`, a TXT on `resend._domainkey`, maybe a DMARC TXT).
+3. Netlify → **Domains** → `leadsgeeks.ai` → **DNS settings** → **Add new record** for each one Resend shows, exactly as shown. Add them; don't edit or delete any existing record (your website and the Fastmail MX/SPF/DKIM records stay as they are). If Resend suggests a DMARC record and one already exists, skip it.
+4. Back in Resend → **Verify DNS records**. It can take up to an hour.
+5. Resend → **API Keys** → **Create API key** (permission: Sending access, domain leadsgeeks.ai) → copy it. Don't paste it into chat.
+6. **The app's own emails** (welcome email, sign-in codes): Vercel → Environment Variables → add `RESEND_API_KEY` = the key (Production, Sensitive). Optional: `CRM_EMAIL_FROM` if you want another sender than `LeadsGeeks CRM <crm@leadsgeeks.ai>` (its domain must be verified in Resend). Save → Redeploy.
+7. **Supabase's emails** (invitations, password resets): Supabase → **Authentication** → **Emails** → **SMTP Settings** → turn on **Custom SMTP**: Sender email `crm@leadsgeeks.ai`, Sender name `LeadsGeeks CRM`, Host `smtp.resend.com`, Port `465`, Username `resend`, Password = the same Resend API key. Save.
+8. Supabase → **Authentication** → **Rate Limits** → "Rate limit for sending emails": set it to 60 per hour (enough to invite the whole team at once).
+9. Paste the email templates (section 5a).
 
-Codes are sent from `crm@leadsgeeks.ai`. To use another sender, also add `MFA_EMAIL_FROM` (for example `LeadsGeeks CRM <noreply@leadsgeeks.ai>`); its domain must be verified in Resend.
+Without `RESEND_API_KEY`, invitations and resets still go out through Supabase's own mailer (slowly, from a Supabase address); the welcome email and emailed sign-in codes are simply skipped.
 
-## 10. Stop the database from pausing — needs you
+## 10. Supabase plan — done
 
-The Supabase project is on the free plan, which pauses the database after a week with no use; the CRM then shows errors until someone restores it. Before the team relies on it: Supabase dashboard → your organization → **Billing** → upgrade to **Pro** ($25/month). Nothing else changes.
+The Supabase organization is on Pro, so the database never pauses.
+
+## 11. Adding the team
+
+Once sections 5a, 6, 6a and 9 are done: Team → **Add member** → name, **work email**, optional username, department, role → **Send invitation**. They get the "Welcome to LeadsGeeks CRM" invitation, choose a password, set up Google Authenticator and save their backup codes; the CRM then emails them a short welcome with what their role can do. If the email doesn't arrive: **Resend invitation** on their row, or **New sign-in link** to send privately.
+
+Ammar Khan's old login has no real email yet: Team → pencil → enter his email → Save, switch him on, then **Resend invitation**.

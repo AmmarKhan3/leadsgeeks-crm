@@ -527,8 +527,8 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
                   <input type="date" id="c-due" name="due_on" />
                 </div>
               </div>
-              <div className="textwrap"><textarea id="c-text" name="body" required placeholder="Add a note for the team, or describe what you need and pick who should do it." /></div>
-              <div className="row"><button className="btn primary sm">Post</button><span className="faint small">Visible to everyone on this account. Pick a request type and a person to assign it.</span></div>
+              <div className="textwrap"><textarea id="c-text" name="body" required placeholder="Add a note for the team (@name to tag someone), or describe what you need and pick who should do it." /></div>
+              <div className="row"><button className="btn primary sm">Post</button><span className="faint small">Visible to everyone on this account. Type @ and a name (like @Sara Ali) to tag someone; they get a notification.</span></div>
             </div>
           </form>
         ) : null}

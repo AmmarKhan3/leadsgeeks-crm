@@ -1,10 +1,10 @@
 "use client";
 import { useActionState, useState, useTransition } from "react";
 import { ROLES, type Role } from "@/lib/constants";
-import { DEPARTMENTS } from "@/lib/usernames";
+import { DEPARTMENTS, isInternalEmail } from "@/lib/usernames";
 import { Icon } from "@/components/icons";
 import { Modal, ModalForm } from "@/components/modal";
-import { addMember, newSignInLink, updateMember, setActive, resetMemberMfa, type LinkResult } from "./actions";
+import { addMember, newSignInLink, resendInvite, updateMember, findInSlack, setActive, resetMemberMfa, type InviteResult, type LinkResult } from "./actions";
 import { fmtDate } from "@/lib/format";
 
 const ROLE_HINT = "Customer Success sees billing; Backend uploads reports; Team Lead sees everything except billing; Sales is view-only.";
@@ -41,7 +41,7 @@ function LinkDialog({ link, name, isNew, onClose }: { link: string; name: string
       footer={<button type="button" className="btn primary" onClick={onClose}>Done</button>}
     >
       <div className="stack" style={{ gap: 12 }}>
-        <p className="small" style={{ margin: 0 }}>Send this link to {first} on Slack or WhatsApp. It lets them choose {isNew ? "a" : "a new"} password, then set up two-step verification with Google Authenticator.</p>
+        <p className="small" style={{ margin: 0 }}>Send this link to {first} privately on Slack or WhatsApp (or they can use <b>Forgot password?</b> on the sign-in page). It lets them choose {isNew ? "a" : "a new"} password, then set up two-step verification with Google Authenticator.</p>
         <div className="row" style={{ gap: 8 }}>
           <input type="text" readOnly value={link} className="mono" style={{ flex: 1, minWidth: 0 }} onFocus={(e) => e.currentTarget.select()} aria-label="Sign-in link" />
           <button
@@ -61,16 +61,16 @@ function LinkDialog({ link, name, isNew, onClose }: { link: string; name: string
 
 export function AddMemberButton() {
   const [open, setOpen] = useState(false);
-  const [state, action, busy] = useActionState<LinkResult, FormData>(addMember, null);
-  const [shown, setShown] = useState<string | null>(null);
-  const link = state?.ok && state.link !== shown ? state : null;
+  const [state, action, busy] = useActionState<InviteResult, FormData>(addMember, null);
+  const [shown, setShown] = useState<InviteResult>(null);
+  const done = state?.ok && state !== shown ? state : null;
   return (
     <>
       <button type="button" className="btn primary" onClick={() => setOpen(true)}>
         <Icon n="plus" /> Add member
       </button>
-      {open && !link ? (
-        <ModalForm title="Add team member" onClose={() => setOpen(false)} submitLabel="Add member" busy={busy} action={action}>
+      {open && !done ? (
+        <ModalForm title="Add team member" onClose={() => setOpen(false)} submitLabel={busy ? "Sending…" : "Send invitation"} busy={busy} action={action}>
           {state && !state.ok ? <div className="banner bad"><Icon n="alert" /><div className="small">{state.error}</div></div> : null}
           <div className="form-grid">
             <div className="field">
@@ -78,9 +78,14 @@ export function AddMemberButton() {
               <input type="text" id="m-un" name="name" required autoFocus maxLength={80} placeholder="Sara Ali" />
             </div>
             <div className="field">
-              <label htmlFor="m-user">Username</label>
-              <input type="text" id="m-user" name="username" required pattern="[a-z0-9]+(\.[a-z0-9]+)*" minLength={2} maxLength={40} autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="sara.ali" />
-              <span className="hint">first.last, lowercase. They sign in with this.</span>
+              <label htmlFor="m-email">Email</label>
+              <input type="email" id="m-email" name="email" required maxLength={200} autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="sara@leadsgeeks.ai" />
+              <span className="hint">Their work email. They sign in with it and reset their own password.</span>
+            </div>
+            <div className="field">
+              <label htmlFor="m-user">Username <span className="faint">(optional)</span></label>
+              <input type="text" id="m-user" name="username" pattern="[a-z0-9]+(\.[a-z0-9]+)*" minLength={2} maxLength={40} autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="sara.ali" />
+              <span className="hint">A shorter name they can also sign in with.</span>
             </div>
             <div className="field">
               <label htmlFor="m-dept">Department</label>
@@ -94,12 +99,42 @@ export function AddMemberButton() {
           </div>
           <div className="banner info">
             <Icon n="info" />
-            <div className="small">No email is sent. You get a one-time sign-in link to send them on Slack or WhatsApp.</div>
+            <div className="small">They get an email to set their password, then set up two-step verification with Google Authenticator. If it doesn&apos;t arrive, use <b>Resend invitation</b> or <b>New sign-in link</b> on their row.</div>
           </div>
         </ModalForm>
       ) : null}
-      {link ? (
-        <LinkDialog link={link.link} name={link.name} isNew onClose={() => { setShown(link.link); setOpen(false); }} />
+      {done ? (
+        <Modal
+          title={`${done.name} is added`}
+          onClose={() => { setShown(done); setOpen(false); }}
+          footer={<button type="button" className="btn primary" onClick={() => { setShown(done); setOpen(false); }}>Done</button>}
+        >
+          <div className="stack" style={{ gap: 12 }}>
+            <div className="banner info"><Icon n="check" /><div className="small">Invitation sent to <b>{done.email}</b>. The link in it works once and expires after a day; it may land in spam.</div></div>
+            {done.warning ? <div className="banner warn"><Icon n="alert" /><div className="small">{done.warning}</div></div> : null}
+          </div>
+        </Modal>
+      ) : null}
+    </>
+  );
+}
+
+export function ResendInviteButton({ userId }: { userId: string }) {
+  const [busy, start] = useTransition();
+  const [res, setRes] = useState<InviteResult>(null);
+  return (
+    <>
+      <button type="button" className="btn sm ghost" disabled={busy} title="They haven't signed in yet: email the invitation again" onClick={() => start(async () => setRes(await resendInvite(userId)))}>
+        <Icon n="inbox" /> {busy ? "Sending…" : "Resend invitation"}
+      </button>
+      {res ? (
+        <Modal title={res.ok ? "Invitation sent" : "Not sent"} onClose={() => setRes(null)}>
+          {res.ok ? (
+            <div className="banner info"><Icon n="check" /><div className="small">Invitation sent to <b>{res.email}</b>. Only the newest email&apos;s link works.</div></div>
+          ) : (
+            <div className="banner bad"><Icon n="alert" /><div className="small">{res.error}</div></div>
+          )}
+        </Modal>
       ) : null}
     </>
   );
@@ -129,9 +164,16 @@ export function SignInLinkButton({ userId }: { userId: string }) {
   );
 }
 
-export function EditMemberButton({ user, isMe, mfaSince }: { user: { id: string; name: string; email: string; username: string | null; department: string | null; role: Role }; isMe: boolean; mfaSince: string | null }) {
+type SlackState = { id: string | null; checked: string | null };
+
+export function EditMemberButton({ user, isMe, mfaSince, slack, slackOn }: { user: { id: string; name: string; email: string; username: string | null; department: string | null; role: Role }; isMe: boolean; mfaSince: string | null; slack: SlackState; slackOn: boolean }) {
   const [open, setOpen] = useState(false);
   const [busy, start] = useTransition();
+  const [err, setErr] = useState("");
+  const [finding, startFind] = useTransition();
+  const [slackMsg, setSlackMsg] = useState("");
+  const internal = isInternalEmail(user.email);
+  const slackStatus = slack.id ? `Slack: matched (${slack.id})` : slack.checked ? "Slack: not found by email" : "Slack: not checked yet (looked up at their first notification)";
   const [resetting, startReset] = useTransition();
   const [mfaMsg, setMfaMsg] = useState("");
   return (
@@ -140,7 +182,8 @@ export function EditMemberButton({ user, isMe, mfaSince }: { user: { id: string;
         <Icon n="edit" />
       </button>
       {open ? (
-        <ModalForm title="Edit member" onClose={() => setOpen(false)} submitLabel="Save" busy={busy} action={(fd) => start(async () => { await updateMember(user.id, fd); setOpen(false); })}>
+        <ModalForm title="Edit member" onClose={() => setOpen(false)} submitLabel="Save" busy={busy} action={(fd) => start(async () => { try { setErr(""); await updateMember(user.id, fd); setOpen(false); } catch (e) { setErr((e as Error).message); } })}>
+          {err ? <div className="banner bad"><Icon n="alert" /><div className="small">{err}</div></div> : null}
           <div className="form-grid">
             <div className="field">
               <label>Name</label>
@@ -148,8 +191,13 @@ export function EditMemberButton({ user, isMe, mfaSince }: { user: { id: string;
               <span className="hint">People change their own name under Settings.</span>
             </div>
             <div className="field">
-              <label>{user.username ? "Username" : "Email"}</label>
-              <input type="text" value={user.username ?? user.email} disabled />
+              <label htmlFor="m-email-e">Email</label>
+              <input type="email" id="m-email-e" name="email" defaultValue={internal ? "" : user.email} placeholder={internal ? "add their real email" : undefined} required={!internal} maxLength={200} autoCapitalize="none" spellCheck={false} />
+              <span className="hint">{internal ? "Old username login: add their real email so they can reset their own password." : "Changing it takes effect at once; no confirmation email is sent."}</span>
+            </div>
+            <div className="field">
+              <label>Username</label>
+              <input type="text" value={user.username ?? "—"} disabled />
             </div>
             <div className="field">
               <label htmlFor="m-dept-e">Department</label>
@@ -160,6 +208,14 @@ export function EditMemberButton({ user, isMe, mfaSince }: { user: { id: string;
               <RoleSelect id="m-role" value={user.role} disabled={isMe} />
               <span className="hint">{isMe ? "You can't change your own role." : ROLE_HINT}</span>
             </div>
+          </div>
+          <div className="field" style={{ marginTop: 12 }}>
+            <label htmlFor="m-slack">Slack member ID</label>
+            <div className="row" style={{ gap: 8 }}>
+              <input type="text" id="m-slack" name="slack_user_id" defaultValue={slack.id ?? ""} placeholder="U012AB3CD" maxLength={22} autoCapitalize="characters" spellCheck={false} style={{ flex: 1 }} />
+              <button type="button" className="btn sm" disabled={finding || !slackOn || internal} onClick={() => startFind(async () => setSlackMsg((await findInSlack(user.id)).text))}>{finding ? "Looking…" : "Find by email"}</button>
+            </div>
+            <span className="hint">{slackMsg || (slackOn ? slackStatus : "The Slack bot is not connected yet.")} Leave empty to look them up by email; clear it to look again.</span>
           </div>
           <div className={`banner ${mfaSince ? "info" : "warn"}`} style={{ marginTop: 12 }}>
             <Icon n="lock" />

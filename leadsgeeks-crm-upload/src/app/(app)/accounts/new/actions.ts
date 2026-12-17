@@ -2,10 +2,11 @@
 import { redirect } from "next/navigation";
 import { randomUUID } from "node:crypto";
 import { createClient } from "@/lib/supabase/server";
-import { notify, requireMember } from "@/lib/session";
+import { assignmentNotes, notify, requireMember, type Notification } from "@/lib/session";
 import { cleanUrl } from "@/lib/urls";
 import { CHECKLIST_ITEMS, neededItems, type CheckStatus } from "@/lib/constants";
-import { notifySlack } from "@/lib/slack";
+import { postCompanyChannel } from "@/lib/slack";
+import { slackEscape } from "@/lib/notify-core";
 
 export async function createAccount(formData: FormData) {
   const supabase = await createClient();
@@ -46,13 +47,13 @@ export async function createAccount(formData: FormData) {
     await supabase.from("account_contacts").insert({ account_id: a.id, name: s("contact_name"), title: s("contact_title") || "Owner", phone: s("contact_phone") || null, email: s("contact_email") || null, is_primary: true });
   }
   // backend team (admins and leads only)
+  const backendRows: { user_id: string; specialty: string }[] = [];
   if (me.role !== "cs") {
-    const rows: { user_id: string; specialty: string }[] = [];
     formData.getAll("backend_user").forEach((u, i) => {
       const sp = String(formData.getAll("backend_specialty")[i] ?? "SEO");
-      if (u && !rows.some((r) => r.user_id === u && r.specialty === sp)) rows.push({ user_id: String(u), specialty: sp });
+      if (u && !backendRows.some((r) => r.user_id === u && r.specialty === sp)) backendRows.push({ user_id: String(u), specialty: sp });
     });
-    if (rows.length) await supabase.from("account_backend").insert(rows.map((r) => ({ ...r, account_id: a.id })));
+    if (backendRows.length) await supabase.from("account_backend").insert(backendRows.map((r) => ({ ...r, account_id: a.id })));
   }
   // checklist seeded from the "what we'll need" panel
   const needed = new Set(neededItems(services, platform).map((i) => i.key));
@@ -63,15 +64,20 @@ export async function createAccount(formData: FormData) {
   await supabase.from("checklist_items").insert(items);
   await supabase.from("change_log").insert({ account_id: a.id, by: me.id, area: "Account", text: "Account created", to_value: approved ? "live" : "pending approval" });
 
-  // notifications
-  const toNotify: { user_id: string; type: string; text: string; account_id: string }[] = [];
+  // notifications (in-app + private Slack messages): the creator, admins when it waits for approval, and
+  // everyone put on the account
+  const business = s("business");
+  const toNotify: Notification[] = [
+    { user_id: me.id, type: "created", text: approved ? `You created ${business}. It's live.` : `You created ${business}. It's waiting for admin approval.`, account_id: a.id },
+  ];
   if (!approved) {
     const { data: admins } = await supabase.from("profiles").select("id").eq("role", "admin").eq("active", true);
-    (admins ?? []).forEach((ad) => toNotify.push({ user_id: ad.id, type: "approval", text: `${me.name} created ${s("business")}, awaiting your approval`, account_id: a.id }));
+    (admins ?? []).forEach((ad) => toNotify.push({ user_id: ad.id, type: "approval", text: `${me.name} created ${business}, awaiting your approval`, account_id: a.id }));
   }
-  if (lead_id && lead_id !== me.id && me.role === "cs") toNotify.push({ user_id: lead_id, type: "assigned", text: `${me.name} created ${s("business")}. Assign the backend team.`, account_id: a.id });
-  if (toNotify.length) await notify(toNotify);
-  await notifySlack(`:new: ${me.name} created *${s("business")}*${approved ? "" : " (waiting for admin approval)"}`, a.id);
+  const assigned = assignmentNotes(me, business, a.id, { cs: cs_id, lead: lead_id, sales: s("sales_id") || null, backend: backendRows }, true);
+  if (me.role === "cs") assigned.forEach((n) => { if (n.user_id === lead_id) n.text += ". Assign the backend team."; });
+  await notify([...toNotify, ...assigned]);
+  await postCompanyChannel(`:new: ${me.name} created *${slackEscape(business)}*${approved ? "" : " (waiting for admin approval)"}`, a.id);
 
   redirect(`/accounts/${a.id}`);
 }

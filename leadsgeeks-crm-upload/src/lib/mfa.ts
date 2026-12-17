@@ -138,7 +138,7 @@ export async function sendEmailCode(userId: string, email: string): Promise<{ ok
     method: "POST",
     headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, "Content-Type": "application/json" },
     body: JSON.stringify({
-      from: process.env.MFA_EMAIL_FROM || "LeadsGeeks CRM <crm@leadsgeeks.ai>",
+      from: process.env.MFA_EMAIL_FROM || process.env.CRM_EMAIL_FROM || "LeadsGeeks CRM <crm@leadsgeeks.ai>",
       to: [email],
       subject: `${code} is your LeadsGeeks CRM sign-in code`,
       text: `Your LeadsGeeks CRM sign-in code is ${code}.\n\nIt expires in 10 minutes and works once. If you did not just try to sign in, change your password and tell an admin.`,

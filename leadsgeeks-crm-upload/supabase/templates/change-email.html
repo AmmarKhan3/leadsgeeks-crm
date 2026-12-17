@@ -1,0 +1,14 @@
+<!doctype html><html><body style="margin:0;padding:0;background:#f4f4f2;font-family:Helvetica,Arial,sans-serif;color:#131313">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f2;padding:24px 0"><tr><td align="center">
+<table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;background:#ffffff;border-radius:8px;overflow:hidden">
+<tr><td style="background:#131313;padding:18px 28px;color:#f8f9fa;font-size:18px;font-weight:bold">Leads<span style="color:#FF5F1F">Geeks</span> <span style="font-weight:normal;color:#b9b9b9;font-size:14px">CRM</span></td></tr>
+<tr><td style="height:4px;background:#FF5F1F;line-height:4px;font-size:0">&nbsp;</td></tr>
+<tr><td style="padding:28px">
+<h1 style="margin:0 0 16px;font-size:22px;line-height:1.3;color:#131313">Confirm your new email address</h1>
+<p style="margin:0 0 14px;font-size:15px;line-height:1.55">Someone asked to change the email of your LeadsGeeks CRM login from {{ .Email }} to <b>{{ .NewEmail }}</b>.</p>
+<p style="margin:24px 0"><a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email_change" style="display:inline-block;background:#FF5F1F;color:#ffffff;text-decoration:none;font-weight:bold;padding:12px 22px;border-radius:6px">Confirm the new address</a></p>
+<p style="margin:0 0 14px;font-size:15px;line-height:1.55">If this wasn't you, don't click, and tell an admin.</p>
+<p style="margin:0 0 14px;font-size:13px;line-height:1.5;color:#777">Button not working? Copy this address into your browser:<br><span style="word-break:break-all">{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email_change</span></p>
+</td></tr>
+<tr><td style="padding:16px 28px;background:#fafafa;color:#777;font-size:12px;line-height:1.5">LeadsGeeks internal CRM · <a href="{{ .SiteURL }}" style="color:#777">crm.leadsgeeks.ai</a></td></tr>
+</table></td></tr></table></body></html>

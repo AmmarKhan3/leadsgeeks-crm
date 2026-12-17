@@ -1,6 +1,8 @@
 "use server";
 import { redirect } from "next/navigation";
+import { after } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import { sendWelcomeOnce } from "@/lib/email";
 import {
   attemptSucceeded, beginAttempt, logSecurity, newBackupCodes, recordPass, safeNext, sendEmailCode, setTrustCookie,
   redeemBackupCode, redeemEmailCode, verifiedTotp,
@@ -83,5 +85,7 @@ export async function confirmSetup(_prev: MfaResult, formData: FormData): Promis
   await attemptSucceeded(attempt.id);
   const codes = await newBackupCodes(user.id);
   await logSecurity(user.id, "turned on two-step verification");
+  // first setup ever: send the one-time welcome email (after the response, so the codes show at once)
+  after(() => sendWelcomeOnce(user.id));
   return { codes };
 }

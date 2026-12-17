@@ -25,6 +25,8 @@ export async function proxy(request: NextRequest) {
   } = await supabase.auth.getUser();
 
   const path = request.nextUrl.pathname;
+  // scheduled jobs check their own secret (CRON_SECRET) and have no signed-in user
+  if (path.startsWith("/api/cron/")) return response;
   const isPublic = path.startsWith("/login") || path.startsWith("/auth") || path.startsWith("/reset-password");
   const go = (pathname: string, next?: string) => {
     const url = request.nextUrl.clone();
