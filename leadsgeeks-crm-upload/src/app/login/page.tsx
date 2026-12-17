@@ -1,4 +1,4 @@
-import { signIn } from "./actions";
+import { signIn, requestReset } from "./actions";
 import { Icon } from "@/components/icons";
 
 export const metadata = { title: "Sign in" };
@@ -39,7 +39,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
             <input id="password" name="password" type="password" autoComplete="current-password" required placeholder="••••••••" />
           </div>
           <button className="btn primary block" type="submit">Sign in</button>
-          <button className="link small" type="submit" formAction={signIn} name="intent" value="reset" formNoValidate>Forgot password?</button>
+          <button className="link small" type="submit" formAction={requestReset} formNoValidate>Forgot password?</button>
           <p className="small muted" style={{ margin: 0 }}><Icon n="lock" size={13} style={{ display: "inline", verticalAlign: -2 }} /> Two-step verification is required for everyone: after your password you enter a code from Google Authenticator (or a code emailed to you as a backup).</p>
           <p className="small faint">Accounts are created by an admin. If you have no login yet, ask your admin for an invite.</p>
         </form>
