@@ -246,11 +246,11 @@ export function NewAccountForm({ me, team }: { me: Profile; team: Profile[] }) {
                   <>
                     <select id="w-cs" name="cs_id" defaultValue="">
                       <option value="">Choose…</option>
-                      {[...by("cs"), ...by("lead"), ...by("admin")].map((u) => (
+                      {(me.role === "admin" ? [...by("cs"), ...by("lead"), ...by("admin")] : by("cs")).map((u) => (
                         <option key={u.id} value={u.id}>{u.name}</option>
                       ))}
                     </select>
-                    <span className="hint">Talks to the client and sees billing.</span>
+                    <span className="hint">Talks to the client and sees billing.{me.role === "admin" ? "" : " Customer Success people only; an admin can choose someone else."}</span>
                   </>
                 )}
               </div>
@@ -258,7 +258,7 @@ export function NewAccountForm({ me, team }: { me: Profile; team: Profile[] }) {
                 <label htmlFor="w-sales">Sales rep</label>
                 <select id="w-sales" name="sales_id" defaultValue="">
                   <option value="">Choose…</option>
-                  {[...by("sales"), ...by("lead"), ...by("admin")].map((u) => (
+                  {(me.role === "admin" ? [...by("sales"), ...by("lead"), ...by("admin")] : by("sales")).map((u) => (
                     <option key={u.id} value={u.id}>{u.name}</option>
                   ))}
                 </select>

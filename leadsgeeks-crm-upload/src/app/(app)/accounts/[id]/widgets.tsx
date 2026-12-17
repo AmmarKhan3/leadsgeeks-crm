@@ -9,11 +9,16 @@ import { reportUrl, saveTeam, saveBilling, markPaid, addUpsell, startReportUploa
 import { createClient } from "@/lib/supabase/client";
 
 /** Reassign owners: the prototype's modal, saving through saveTeam. */
-export function ReassignButton({ accountId, team, csId, leadId, salesId, backend, label, primary, autoOpen }: { accountId: string; team: Profile[]; csId: string | null; leadId: string | null; salesId: string | null; backend: { user_id: string; specialty: string }[]; label?: string; primary?: boolean; autoOpen?: boolean }) {
+export function ReassignButton({ accountId, team, isAdmin, csId, leadId, salesId, backend, label, primary, autoOpen }: { accountId: string; team: Profile[]; isAdmin: boolean; csId: string | null; leadId: string | null; salesId: string | null; backend: { user_id: string; specialty: string }[]; label?: string; primary?: boolean; autoOpen?: boolean }) {
   const [open, setOpen] = useState(!!autoOpen);
   const [rows, setRows] = useState(backend.length ? backend : [{ user_id: "", specialty: "SEO" }]);
   const [busy, start] = useTransition();
   const by = (r: string) => team.filter((u) => u.active && u.role === r);
+  // Only an admin may make a lead or an admin the CS owner or sales rep (the CS owner sees billing).
+  // Everyone else picks from Customer Success / Sales; the current choice stays listed so saving keeps it.
+  const withCurrent = (list: Profile[], id: string | null) => (id && !list.some((u) => u.id === id) ? [...team.filter((u) => u.id === id), ...list] : list);
+  const csPeople = withCurrent(isAdmin ? [...by("cs"), ...by("lead"), ...by("admin")] : by("cs"), csId);
+  const salesPeople = withCurrent(isAdmin ? [...by("sales"), ...by("lead"), ...by("admin")] : by("sales"), salesId);
   const nextSpec = () => BACKEND_SPECIALTIES.find((s) => !rows.some((r) => r.specialty === s)) ?? "Ads";
   return (
     <>
@@ -26,16 +31,17 @@ export function ReassignButton({ accountId, team, csId, leadId, salesId, backend
             <label htmlFor="m-cs">Contact owner (Customer Success)</label>
             <select id="m-cs" name="cs_id" defaultValue={csId ?? ""}>
               <option value="">None</option>
-              {[...by("cs"), ...by("lead"), ...by("admin")].map((u) => (
+              {csPeople.map((u) => (
                 <option key={u.id} value={u.id}>{u.name}</option>
               ))}
             </select>
+            {isAdmin ? null : <span className="hint">Customer Success people only. Ask an admin to make anyone else the CS owner.</span>}
           </div>
           <div className="field">
             <label htmlFor="m-lead">Team lead</label>
             <select id="m-lead" name="lead_id" defaultValue={leadId ?? ""}>
               <option value="">None</option>
-              {by("lead").map((u) => (
+              {withCurrent(by("lead"), leadId).map((u) => (
                 <option key={u.id} value={u.id}>{u.name}</option>
               ))}
             </select>
@@ -49,7 +55,7 @@ export function ReassignButton({ accountId, team, csId, leadId, salesId, backend
             <label htmlFor="m-sales">Sales rep</label>
             <select id="m-sales" name="sales_id" defaultValue={salesId ?? ""}>
               <option value="">None</option>
-              {[...by("sales"), ...by("lead"), ...by("admin")].map((u) => (
+              {salesPeople.map((u) => (
                 <option key={u.id} value={u.id}>{u.name}</option>
               ))}
             </select>

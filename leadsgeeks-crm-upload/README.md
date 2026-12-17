@@ -27,6 +27,7 @@ Every table has row level security policies (see `supabase/migrations/0001_init.
 
 - Admin and Team Lead see every account. CS, Backend and Sales see only accounts they are on.
 - Billing tables are readable only by admins and the account's CS owner.
+- Only an admin can make someone other than an active Customer Success person the CS owner (or anyone but Sales the sales rep), so a team lead cannot give themselves billing access (`accounts_guard`, migration 0008).
 - Stored logins (`checklist_logins`) are readable only by admins and the account team. The password column holds AES-256-GCM ciphertext; decryption happens in a server action (`revealLogin`) that checks the team rule again and writes a row to `login_reveals`.
 - Private notes are visible only to their author.
 

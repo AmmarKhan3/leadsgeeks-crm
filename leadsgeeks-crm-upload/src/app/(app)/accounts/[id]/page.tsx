@@ -94,7 +94,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
       ) : null}
 
       {!a.backend.length && a.approval !== "rejected" ? (
-        <Banner tone="warn" icon="users" actions={p.reassign ? <ReassignButton accountId={a.id} team={team} csId={a.cs_id} leadId={a.lead_id} salesId={a.sales_id} backend={a.backend.map((b) => ({ user_id: b.user_id, specialty: b.specialty }))} label="Assign backend team" primary autoOpen={sp.edit === "team"} /> : undefined}>
+        <Banner tone="warn" icon="users" actions={p.reassign ? <ReassignButton accountId={a.id} team={team} isAdmin={me.role === "admin"} csId={a.cs_id} leadId={a.lead_id} salesId={a.sales_id} backend={a.backend.map((b) => ({ user_id: b.user_id, specialty: b.specialty }))} label="Assign backend team" primary autoOpen={sp.edit === "team"} /> : undefined}>
           <b>No backend team yet.</b> {p.reassign ? "Add the SEO, GBP and other backend people so work can start." : `${a.lead?.name ?? "The team lead"} will assign the backend team.`}
         </Banner>
       ) : null}
@@ -132,7 +132,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
           <div className="owner"><span className="k">Team lead</span><Person name={a.lead?.name} role="lead" /></div>
           <div className="owner"><span className="k">Sales rep</span><Person name={a.sales?.name} role="sales" /></div>
           {p.reassign ? (
-            <div className="owner"><span className="k">&nbsp;</span><ReassignButton accountId={a.id} team={team} csId={a.cs_id} leadId={a.lead_id} salesId={a.sales_id} backend={a.backend.map((b) => ({ user_id: b.user_id, specialty: b.specialty }))} autoOpen={sp.edit === "team" && a.backend.length > 0} /></div>
+            <div className="owner"><span className="k">&nbsp;</span><ReassignButton accountId={a.id} team={team} isAdmin={me.role === "admin"} csId={a.cs_id} leadId={a.lead_id} salesId={a.sales_id} backend={a.backend.map((b) => ({ user_id: b.user_id, specialty: b.specialty }))} autoOpen={sp.edit === "team" && a.backend.length > 0} /></div>
           ) : null}
         </div>
       </div>

@@ -40,6 +40,18 @@ export async function addMember(_prev: LinkResult, formData: FormData): Promise<
   const meta = { name, username, department, role };
   const { data, error } = await admin.auth.admin.createUser({ email, email_confirm: true, user_metadata: { name, username, department }, app_metadata: meta });
   if (error || !data.user) return { ok: false, error: error?.message ?? "Could not create the login." };
+  // createUser stores app_metadata only after the user row exists, so the database trigger that makes the
+  // profile cannot see the role. Write the profile here, with the service role, and stop if that fails.
+  const { error: pErr } = await admin
+    .from("profiles")
+    .upsert({ id: data.user.id, name, email, role, username, department, active: true }, { onConflict: "id" });
+  if (pErr) {
+    const { error: dErr } = await admin.auth.admin.deleteUser(data.user.id);
+    return {
+      ok: false,
+      error: `The login could not be set up (${pErr.message}).${dErr ? ` A half-made login for ${username} is left: remove it or ask for help (${dErr.message}).` : " Nothing was saved; try again."}`,
+    };
+  }
   await logSecurity(data.user.id, `login created by ${me.name}`, me.id);
   revalidatePath("/team");
   try {
@@ -78,8 +90,14 @@ export async function updateMember(userId: string, formData: FormData) {
   }
   if (!Object.keys(patch).length) return;
   const supabase = await createClient();
-  const { error } = await supabase.from("profiles").update(patch).eq("id", userId);
+  const { data: updated, error } = await supabase.from("profiles").update(patch).eq("id", userId).select("name, username, role, department").maybeSingle();
   if (error) throw new Error(error.message);
+  if (!updated) throw new Error("No such member.");
+  // keep the login's app_metadata in step with the profile (the profile is what the database checks)
+  const { error: mErr } = await createAdminClient().auth.admin.updateUserById(userId, {
+    app_metadata: { name: updated.name, username: updated.username, role: updated.role, department: updated.department },
+  });
+  if (mErr) throw new Error(`Saved, but the login's details could not be updated to match: ${mErr.message}`);
   revalidatePath("/team");
 }
 

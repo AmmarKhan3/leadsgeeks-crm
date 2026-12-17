@@ -97,7 +97,9 @@ export async function importClients(_prev: ImportResult | null, formData: FormDa
       const items = CHECKLIST_ITEMS.map((it) => {
         const colName = ACCESS_COLS.find(([, k]) => k === it.key)?.[0];
         const raw = colName ? get(r, colName).toLowerCase() : "";
-        const st: CheckStatus = raw ? STATUS_MAP[raw] ?? "pending" : needed.has(it.key) ? "pending" : "none";
+        let st: CheckStatus = raw ? STATUS_MAP[raw] ?? "pending" : needed.has(it.key) ? "pending" : "none";
+        // an item none of the account's services needs is not left waiting (Pending / Requested)
+        if (!needed.has(it.key) && (st === "pending" || st === "requested")) st = "none";
         return { account_id: a.id, item_key: it.key, status: st, updated_by: me.id };
       });
       await supabase.from("checklist_items").insert(items);

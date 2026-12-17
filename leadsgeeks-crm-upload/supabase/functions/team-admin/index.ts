@@ -130,6 +130,17 @@ Deno.serve(async (req) => {
         app_metadata: { name, username, department, role },
       });
       if (error || !data.user) return json(409, { error: `Could not create ${username}: ${error?.message ?? "unknown error"}` });
+      // createUser stores app_metadata only after the user row exists, so the trigger that makes the profile
+      // cannot see the role. Write the profile here and stop (undoing the login) if that fails.
+      const { error: pErr } = await admin
+        .from("profiles")
+        .upsert({ id: data.user.id, name, email, role, username, department, active: true }, { onConflict: "id" });
+      if (pErr) {
+        const { error: dErr } = await admin.auth.admin.deleteUser(data.user.id);
+        return json(500, {
+          error: `Could not set up ${username}'s profile: ${pErr.message}. ${dErr ? `A half-made login is left (${dErr.message}); delete it before trying again.` : "The login was removed again; nothing was saved."}`,
+        });
+      }
       await log(data.user.id, action, username);
       return json(200, { ok: true, action, username, name, role, department, link: await signInLink(email) });
     }
@@ -149,6 +160,11 @@ Deno.serve(async (req) => {
       const { error } = await admin.from("profiles").update(patch).eq("id", p.id);
       if (error) return json(500, { error: error.message });
       await log(p.id, action, username);
+      // keep the login's app_metadata in step with the profile (the profile is what the database checks)
+      const { error: mErr } = await admin.auth.admin.updateUserById(p.id, {
+        app_metadata: { name: patch.name ?? p.name, username: p.username, role: patch.role ?? p.role, department: patch.department ?? p.department },
+      });
+      if (mErr) return json(500, { error: `The profile was updated, but the login's app_metadata could not be: ${mErr.message}` });
       return json(200, { ok: true, action, username, ...patch });
     }
 

@@ -67,8 +67,25 @@ export async function updateAccount(accountId: string, formData: FormData) {
     }
   }
   // services or platform changed: items that are now needed and were not before go on the checklist as Pending
-  const wasNeeded = new Set(neededItems(before.services as string[], before.platform as string).map((i) => i.key));
+  const wasNeededItems = neededItems(before.services as string[], before.platform as string);
+  const wasNeeded = new Set(wasNeededItems.map((i) => i.key));
+  const stillNeeded = new Set(neededItems(next.services as string[], String(next.platform)).map((i) => i.key));
   const nowNeeded = neededItems(next.services as string[], String(next.platform)).filter((i) => !wasNeeded.has(i.key));
+  // ...and items no longer needed that were still only waiting (Pending or Requested) come off the checklist.
+  // Anything already in hand / set up, denied or removed is left as it is.
+  const dropped = wasNeededItems.filter((i) => !stillNeeded.has(i.key));
+  if (dropped.length) {
+    const { data: off, error: offErr } = await supabase
+      .from("checklist_items")
+      .update({ status: "none", updated_by: me.id, updated_at: new Date().toISOString() })
+      .eq("account_id", accountId)
+      .in("item_key", dropped.map((i) => i.key))
+      .in("status", ["pending", "requested"])
+      .select("item_key");
+    if (offErr) throw new Error(offErr.message);
+    const offKeys = new Set((off ?? []).map((r) => r.item_key as string));
+    if (offKeys.size) changes.push({ account_id: accountId, by: me.id, area: "Access", text: "Checklist items no longer needed", from_value: dropped.filter((i) => offKeys.has(i.key)).map((i) => i.label).join(", "), to_value: "" });
+  }
   if (nowNeeded.length) {
     const keys = nowNeeded.map((i) => i.key);
     const { data: existing } = await supabase.from("checklist_items").select("item_key, status").eq("account_id", accountId).in("item_key", keys);
