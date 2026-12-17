@@ -19,7 +19,7 @@ npm run dev
 
 1. **Supabase**: follow `SETUP.md` section 2 (run the migration, turn off public sign-ups, invite the first admin).
 2. **Encryption key** for stored client logins: `openssl rand -base64 32` → `LOGIN_ENCRYPTION_KEY`. Keep a copy somewhere safe; without it stored passwords cannot be read.
-3. **Vercel**: import this GitHub repository with Root Directory set to `leadsgeeks-crm-upload`, add every variable from `.env.example`, deploy. Set `NEXT_PUBLIC_APP_URL` to the deployed URL and add `<url>/auth/callback` to Supabase's redirect list.
+3. **Vercel**: import this GitHub repository with Root Directory set to `leadsgeeks-crm-upload`, add every variable from `.env.example`, deploy. Set `NEXT_PUBLIC_APP_URL` to the deployed URL and add `<url>/**` to Supabase's redirect list (see SETUP.md 5a for the reset-password email template).
 
 ## How permissions work
 

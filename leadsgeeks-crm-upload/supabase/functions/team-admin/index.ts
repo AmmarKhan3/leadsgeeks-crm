@@ -18,7 +18,7 @@
 // Every change is written to security_log as "team admin agent: <action> <username>". Links are never stored.
 import { createClient } from "npm:@supabase/supabase-js@2";
 
-const APP_URL = (Deno.env.get("APP_URL") ?? "https://leadsgeeks-crm.vercel.app").replace(/\/+$/, "");
+const APP_URL = (Deno.env.get("APP_URL") ?? "https://crm.leadsgeeks.ai").replace(/\/+$/, "");
 const DOMAIN = "users.leadsgeeks.internal";
 const ROLES = ["admin", "lead", "cs", "backend", "sales"];
 const DEPARTMENTS = ["Leadership", "Customer Success", "Sales", "Backend", "Development"];

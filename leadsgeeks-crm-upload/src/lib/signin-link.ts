@@ -1,7 +1,7 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 
-export const appUrl = () => (process.env.NEXT_PUBLIC_APP_URL || "https://leadsgeeks-crm.vercel.app").replace(/\/+$/, "");
+export const appUrl = () => (process.env.NEXT_PUBLIC_APP_URL || "https://crm.leadsgeeks.ai").replace(/\/+$/, "");
 
 /**
  * A one-time sign-in link that lets the person choose a new password. Nothing is emailed: the admin

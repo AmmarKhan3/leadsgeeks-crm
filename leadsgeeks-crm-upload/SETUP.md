@@ -28,13 +28,28 @@ Copy the output somewhere safe (password manager). This is `LOGIN_ENCRYPTION_KEY
 
 ## 4. Vercel (hosting) — done
 
-Live at https://leadsgeeks-crm.vercel.app on the LeadsGeeks Vercel account (Hobby plan for the trial; upgrade to Pro before full team use). The project builds from the `leadsgeeks-crm-upload` folder of the GitHub repository and redeploys automatically on every push to `main`.
+Live at https://crm.leadsgeeks.ai (the old https://leadsgeeks-crm.vercel.app still works) on the LeadsGeeks Vercel account (Hobby plan for the trial; upgrade to Pro before full team use). The project builds from the `leadsgeeks-crm-upload` folder of the GitHub repository and redeploys automatically on every push to `main`.
 
-Environment variables are set in Vercel → Project → Settings → Environment Variables. The Supabase integration manages the Supabase URL and keys; `LOGIN_ENCRYPTION_KEY` and `NEXT_PUBLIC_APP_URL` were added by hand. Supabase → Authentication → URL Configuration points at the Vercel address.
+Environment variables are set in Vercel → Project → Settings → Environment Variables. The Supabase integration manages the Supabase URL and keys; `LOGIN_ENCRYPTION_KEY` and `NEXT_PUBLIC_APP_URL` were added by hand. Supabase → Authentication → URL Configuration: Site URL `https://crm.leadsgeeks.ai`, redirect URL `https://crm.leadsgeeks.ai/**`. The `team-admin` Edge Function uses its `APP_URL` secret (falls back to `https://crm.leadsgeeks.ai`).
 
-## 5. Custom domain (optional, later)
+## 5. Custom domain — done (Dec 17, 2026)
 
 Vercel → Project → Settings → Domains → add `crm.leadsgeeks.ai`, then add the CNAME it shows at your DNS provider. Update `NEXT_PUBLIC_APP_URL` and the Supabase Site URL to the new address.
+
+## 5a. "Forgot password?" email template — recommended
+
+The emailed reset works with Supabase's default template (the link goes through Supabase to `/auth/recover`). The template below is better: the link goes straight to the CRM's "Set your password" page, and the token is used only when the person clicks **Continue**, so email security scanners that open links can't use it up.
+
+Supabase → **Authentication** → **Emails** (Email Templates) → **Reset password** → replace the message body with:
+
+```html
+<h2>Reset your LeadsGeeks CRM password</h2>
+<p>Click the link below to choose a new password. It works once, and only the newest reset email works.</p>
+<p><a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=recovery">Choose a new password</a></p>
+<p>If you didn't ask for this, ignore this email.</p>
+```
+
+Subject can stay as is (or "Reset your LeadsGeeks CRM password"). Save. `{{ .SiteURL }}` is the Site URL above (`https://crm.leadsgeeks.ai`).
 
 ## 6. Slack (optional)
 
@@ -50,7 +65,7 @@ Done for you: everyone must now enter a code from Google Authenticator after the
 
 What you do:
 
-1. **Sign in yourself first** at https://leadsgeeks-crm.vercel.app. Have your phone ready with Google Authenticator installed (free, App Store or Google Play). Scan the QR code, type the 6-digit code, then **save your 8 backup codes** in your password manager. These are how you get in if you lose your phone.
+1. **Sign in yourself first** at https://crm.leadsgeeks.ai. Have your phone ready with Google Authenticator installed (free, App Store or Google Play). Scan the QR code, type the 6-digit code, then **save your 8 backup codes** in your password manager. These are how you get in if you lose your phone.
 2. **Tell the team** before they next sign in: install Google Authenticator, and save their backup codes when shown.
 3. **If someone loses their phone and their backup codes:** Team → click the pencil next to them → **Reset**. They set it up again at their next sign-in. (If *you* are locked out and no other admin exists, ask Claude to reset you from the database.)
 
