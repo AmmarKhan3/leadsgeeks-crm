@@ -2,7 +2,8 @@ import "server-only";
 import { createHmac, randomInt, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
 import type { SupabaseClient, User } from "@supabase/supabase-js";
-import { createClient } from "@/lib/supabase/server";
+import { createClient, getAuthUser } from "@/lib/supabase/server";
+import { cache } from "react";
 import { clearInviteFlag } from "@/lib/invite-flag";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isInternalEmail } from "@/lib/usernames";
@@ -50,18 +51,18 @@ export async function sessionPassed(supabase?: SupabaseClient): Promise<boolean>
 export type MfaState = { user: User | null; state: "signed-out" | "inactive" | "setup" | "verify" | "ok" };
 
 /** Where the signed-in user stands: deactivated, no factor yet → setup, factor but not passed → verify. */
-export async function mfaState(): Promise<MfaState> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+/** Cached per request (the layout and the page may both ask); the two database checks run together. */
+export const mfaState = cache(async (): Promise<MfaState> => {
+  const user = await getAuthUser();
   if (!user) return { user: null, state: "signed-out" };
+  const supabase = await createClient();
+  const hasFactor = !!verifiedTotp(user);
+  const [{ data: active }, passed] = await Promise.all([supabase.rpc("my_active"), hasFactor ? sessionPassed(supabase) : Promise.resolve(false)]);
   // deactivated people get the "Account deactivated" screen, never the code screens (mfa_ok() is false for them)
-  const { data: active } = await supabase.rpc("my_active");
   if (active === false) return { user, state: "inactive" };
-  if (!verifiedTotp(user)) return { user, state: "setup" };
-  return { user, state: (await sessionPassed(supabase)) ? "ok" : "verify" };
-}
+  if (!hasFactor) return { user, state: "setup" };
+  return { user, state: passed ? "ok" : "verify" };
+});
 
 /** Record that this session passed by email code, backup code or trusted browser. */
 export async function recordPass(supabase: SupabaseClient, userId: string, method: "email" | "backup" | "trusted") {

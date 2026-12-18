@@ -31,13 +31,23 @@ export type Profile = {
   department: string | null;
 };
 
-/** Signed-in user's profile, or null (also null when deactivated). Cached per request. */
-export const getProfile = cache(async (): Promise<Profile | null> => {
+/**
+ * The signed-in auth user, checked with Supabase once per request (the layout, the page and getProfile all
+ * need it). For page renders only: a server action that changes the session reads it fresh.
+ */
+export const getAuthUser = cache(async () => {
   const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
+  return user;
+});
+
+/** Signed-in user's profile, or null (also null when deactivated). Cached per request. */
+export const getProfile = cache(async (): Promise<Profile | null> => {
+  const user = await getAuthUser();
   if (!user) return null;
+  const supabase = await createClient();
   const { data } = await supabase.from("profiles").select("id, name, email, role, active, username, department").eq("id", user.id).maybeSingle();
   const me = (data as Profile | null) ?? null;
   return me?.active ? me : null;

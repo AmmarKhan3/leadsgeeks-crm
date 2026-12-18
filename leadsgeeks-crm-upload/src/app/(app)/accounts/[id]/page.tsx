@@ -29,23 +29,23 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
   const sp = await searchParams;
   const me = (await getProfile())!;
   const p = perms(me.role);
-  const a = await getAccount(id);
-  if (!a) notFound();
   const tab: Tab = sp.tab ?? "overview";
   const supabase = await createClient();
+  // the account and everything below load together; row-level security returns nothing for an account this person cannot see
+  const [a, savedChecks, logins, { data: reports }, { count: openReqCount }, { count: noteCount }, { count: changeCount }, team] = await Promise.all([
+    getAccount(id),
+    getChecklist(id),
+    getLoginIndex(id),
+    supabase.from("reports").select("id, month, file_path, file_name, uploaded_at, uploader:profiles(name)").eq("account_id", id).order("month", { ascending: false }),
+    supabase.from("notes").select("id", { count: "exact", head: true }).eq("account_id", id).eq("kind", "request").eq("status", "open").eq("is_private", false),
+    supabase.from("notes").select("id", { count: "exact", head: true }).eq("account_id", id),
+    supabase.from("change_log").select("id", { count: "exact", head: true }).eq("account_id", id),
+    p.reassign || tab === "notes" ? listTeam() : Promise.resolve([]),
+  ]);
+  if (!a) notFound();
   const canLogins = canOpenLogins(me, a);
   const live = a.approval === "approved";
   const lm = lastMonth();
-
-  const [savedChecks, logins, { data: reports }, { count: openReqCount }, { count: noteCount }, { count: changeCount }, team] = await Promise.all([
-    getChecklist(a.id),
-    getLoginIndex(a.id),
-    supabase.from("reports").select("id, month, file_path, file_name, uploaded_at, uploader:profiles(name)").eq("account_id", a.id).order("month", { ascending: false }),
-    supabase.from("notes").select("id", { count: "exact", head: true }).eq("account_id", a.id).eq("kind", "request").eq("status", "open").eq("is_private", false),
-    supabase.from("notes").select("id", { count: "exact", head: true }).eq("account_id", a.id),
-    supabase.from("change_log").select("id", { count: "exact", head: true }).eq("account_id", a.id),
-    p.reassign || tab === "notes" ? listTeam() : Promise.resolve([]),
-  ]);
   // items added to the app after this account was created have no row yet: needed -> pending, otherwise not needed
   const neededKeys = new Set(neededItems(a.services, a.platform).map((i) => i.key));
   const checks = CHECKLIST_ITEMS.map(
@@ -69,7 +69,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
     <>
       <PageTitle title={a.business} />
       <div className="row small">
-        <Link href="/accounts" className="link">{p.seesAll ? "All accounts" : "My accounts"}</Link>
+        <Link prefetch={false} href="/accounts" className="link">{p.seesAll ? "All accounts" : "My accounts"}</Link>
         <span className="faint">/</span>
         <span className="muted">{a.business}</span>
       </div>
@@ -124,7 +124,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
           <div className="quick">
             {isHttpUrl(a.website) ? <a className="btn sm" href={a.website!} target="_blank" rel="noopener"><Icon n="globe" /> Website <Icon n="external" /></a> : null}
             {isHttpUrl(a.gbp_url) ? <a className="btn sm" href={a.gbp_url!} target="_blank" rel="noopener"><Icon n="pin" /> Google Business Profile <Icon n="external" /></a> : null}
-            {p.editAccount ? <Link className="btn sm ghost" href={`/accounts/${a.id}/edit`}><Icon n="edit" /> Edit details</Link> : null}
+            {p.editAccount ? <Link prefetch={false} className="btn sm ghost" href={`/accounts/${a.id}/edit`}><Icon n="edit" /> Edit details</Link> : null}
           </div>
         </div>
         <div className="owners">
@@ -140,7 +140,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
 
       <div className="tabs">
         {tabs.map(([k, l, extra]) => (
-          <Link key={k} href={`/accounts/${a.id}?tab=${k}`} className={`${tab === k ? "active" : ""} ${k === "billing" && !p.billing ? "locked" : ""}`}>
+          <Link prefetch={false} key={k} href={`/accounts/${a.id}?tab=${k}`} className={`${tab === k ? "active" : ""} ${k === "billing" && !p.billing ? "locked" : ""}`}>
             {l}
             {extra}
           </Link>
@@ -197,7 +197,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
               {a.built_by !== "us" && a.hosted_by !== "us" ? (
                 <div className="banner info" style={{ marginTop: 14 }}>
                   <Icon n="info" />
-                  <div>Client-owned site. We need CMS and hosting access before making changes. Check the <Link href={`/accounts/${a.id}?tab=checklist`} className="link">access checklist</Link>.</div>
+                  <div>Client-owned site. We need CMS and hosting access before making changes. Check the <Link prefetch={false} href={`/accounts/${a.id}?tab=checklist`} className="link">access checklist</Link>.</div>
                 </div>
               ) : null}
             </div>
@@ -208,7 +208,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
             <div className="card-h">
               <h3>Contacts</h3>
               <div className="spacer" />
-              {p.editAccount ? <Link className="btn sm ghost" href={`/accounts/${a.id}/edit`}><Icon n="plus" /> Add</Link> : null}
+              {p.editAccount ? <Link prefetch={false} className="btn sm ghost" href={`/accounts/${a.id}/edit`}><Icon n="plus" /> Add</Link> : null}
             </div>
             {a.contacts.length ? (
               <div className="tablewrap">
@@ -465,8 +465,8 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
     const viewSwitch = (
       <div className="noteview">
         <div className="seg">
-          <Link href={href({ view: "team" })} className={`btn ghost ${view !== "private" ? "on" : ""}`} style={{ border: 0, borderRadius: 0, padding: "7px 12px", background: view !== "private" ? "var(--ink)" : "var(--surface)", color: view !== "private" ? "#fff" : "inherit" }}><Icon n="users" /> Team</Link>
-          <Link href={href({ view: "private" })} className="btn ghost" style={{ border: 0, borderLeft: "1px solid var(--line-strong)", borderRadius: 0, padding: "7px 12px", background: view === "private" ? "var(--ink)" : "var(--surface)", color: view === "private" ? "#fff" : "inherit" }}><Icon n="lock" /> Private</Link>
+          <Link prefetch={false} href={href({ view: "team" })} className={`btn ghost ${view !== "private" ? "on" : ""}`} style={{ border: 0, borderRadius: 0, padding: "7px 12px", background: view !== "private" ? "var(--ink)" : "var(--surface)", color: view !== "private" ? "#fff" : "inherit" }}><Icon n="users" /> Team</Link>
+          <Link prefetch={false} href={href({ view: "private" })} className="btn ghost" style={{ border: 0, borderLeft: "1px solid var(--line-strong)", borderRadius: 0, padding: "7px 12px", background: view === "private" ? "var(--ink)" : "var(--surface)", color: view === "private" ? "#fff" : "inherit" }}><Icon n="lock" /> Private</Link>
         </div>
         <span className="muted small">{view === "private" ? "Your own notes on this account. Nobody else can see them, not even admins." : "Shared with everyone on this account."}</span>
       </div>
@@ -535,7 +535,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
         ) : null}
         <div className="filt">
           {([["all", "All"], ["open", "Open requests"], ["mine", "My requests"], ["notes", "Notes"]] as const).map(([k, l]) => (
-            <Link key={k} href={href({ f: k })} className={`fbtn ${filter === k ? "on" : ""}`} style={{ textDecoration: "none" }}>{l}<span className="cnt">{counts[k]}</span></Link>
+            <Link prefetch={false} key={k} href={href({ f: k })} className={`fbtn ${filter === k ? "on" : ""}`} style={{ textDecoration: "none" }}>{l}<span className="cnt">{counts[k]}</span></Link>
           ))}
         </div>
         {pinnedNotes.length ? (
@@ -571,7 +571,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
           <div className="card-h"><h3>Change log</h3><span className="muted small">{all.length} entries · visible to everyone on this account</span></div>
           <div className="filt">
             {[["all", "All"], ...CHANGE_AREAS.map((x) => [x, x])].map(([k, l]) => (
-              <Link key={k} href={`/accounts/${a.id}?tab=changes&area=${k}`} className={`fbtn ${area === k ? "on" : ""}`} style={{ textDecoration: "none" }}>{l}<span className="cnt">{k === "all" ? all.length : all.filter((c) => c.area === k).length}</span></Link>
+              <Link prefetch={false} key={k} href={`/accounts/${a.id}?tab=changes&area=${k}`} className={`fbtn ${area === k ? "on" : ""}`} style={{ textDecoration: "none" }}>{l}<span className="cnt">{k === "all" ? all.length : all.filter((c) => c.area === k).length}</span></Link>
             ))}
           </div>
           {list.length ? (

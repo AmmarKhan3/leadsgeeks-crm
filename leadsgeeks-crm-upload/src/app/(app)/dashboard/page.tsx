@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { getProfile, createClient } from "@/lib/supabase/server";
 import { perms } from "@/lib/perms";
-import { listAccounts, accountExtras } from "@/lib/data";
+import { listAccounts, loadExtras, computeExtras } from "@/lib/data";
 import { firstName, fmtDate, lastMonth, monthLabel, thisMonth, daysUntil } from "@/lib/format";
 import { itemLabel } from "@/lib/constants";
 import { Stat, Person, Empty, Pill, Avatar, TeamStack, ApprovalChip, PageHead } from "@/components/ui";
@@ -20,17 +20,19 @@ export default async function DashboardPage() {
   const me = (await getProfile())!;
   const p = perms(me.role);
   const supabase = await createClient();
-  const accounts = await listAccounts();
-  const live = accounts.filter((a) => a.approval === "approved");
   const lm = lastMonth();
   const tm = thisMonth();
 
-  const [extras, { data: requested }, { data: requests }, { data: notes }] = await Promise.all([
-    accountExtras(accounts, p.billing),
+  // every query here is independent: they all run at once
+  const [accounts, extrasData, { data: requested }, { data: requests }, { data: notes }] = await Promise.all([
+    listAccounts(),
+    loadExtras(p.billing),
     supabase.from("checklist_items").select("account_id, item_key").eq("status", "requested"),
     supabase.from("notes").select("id, account_id, body, due_on, created_at, author:profiles!notes_author_fkey(name), account:accounts(business)").eq("kind", "request").eq("status", "open").eq("assignee", me.id).order("due_on", { ascending: true, nullsFirst: false }),
     supabase.from("notes").select("id, account_id, body, kind, status, created_at, author:profiles!notes_author_fkey(name, role), account:accounts(business)").eq("is_private", false).order("created_at", { ascending: false }).limit(4),
   ]);
+  const live = accounts.filter((a) => a.approval === "approved");
+  const extras = computeExtras(accounts, extrasData);
   type Named = { name: string; role?: string } | null;
   const nm = (x: unknown) => (x as Named)?.name ?? "someone";
 
@@ -109,7 +111,7 @@ export default async function DashboardPage() {
                   {noBackend.map((a) => (
                     <tr key={a.id}>
                       <td>
-                        <Link href={`/accounts/${a.id}`} className="link">{a.business}</Link>
+                        <Link prefetch={false} href={`/accounts/${a.id}`} className="link">{a.business}</Link>
                         <span className="sub">{a.industry} · {a.city}, {a.state} <ApprovalChip approval={a.approval} /></span>
                       </td>
                       <td><Person name={a.requester?.name ?? a.cs?.name} role="cs" size="sm" /></td>
@@ -117,7 +119,7 @@ export default async function DashboardPage() {
                       <td><Person name={a.cs?.name} role="cs" size="sm" /></td>
                       <td><Person name={a.lead?.name} role="lead" size="sm" /></td>
                       <td className="r nowrap">
-                        <Link href={`/accounts/${a.id}?tab=overview&edit=team`} className="btn primary sm"><Icon n="users" /> Assign backend team</Link>
+                        <Link prefetch={false} href={`/accounts/${a.id}?tab=overview&edit=team`} className="btn primary sm"><Icon n="users" /> Assign backend team</Link>
                       </td>
                     </tr>
                   ))}
@@ -148,7 +150,7 @@ export default async function DashboardPage() {
                   {queue.map((a) => (
                     <tr key={a.id}>
                       <td>
-                        <Link href={`/accounts/${a.id}`} className="link">{a.business}</Link>
+                        <Link prefetch={false} href={`/accounts/${a.id}`} className="link">{a.business}</Link>
                         <span className="sub">{a.industry} · {a.city}, {a.state}</span>
                       </td>
                       <td><Person name={a.requester?.name} role="cs" size="sm" /></td>
@@ -183,7 +185,7 @@ export default async function DashboardPage() {
           {alerts.length ? (
             <div className="alist">
               {alerts.map((x, i) => (
-                <Link key={i} href={`/accounts/${x.id}${x.tab ? `?tab=${x.tab}` : ""}`} className={`ai ${x.tone}`} style={{ textDecoration: "none" }}>
+                <Link prefetch={false} key={i} href={`/accounts/${x.id}${x.tab ? `?tab=${x.tab}` : ""}`} className={`ai ${x.tone}`} style={{ textDecoration: "none" }}>
                   <span className="bar" />
                   <div>
                     <b>{x.business}</b>
@@ -211,7 +213,7 @@ export default async function DashboardPage() {
                       <div className="head">
                         <b>{nm(n.author)}</b>
                         <span className="faint">on</span>
-                        <Link href={`/accounts/${n.account_id}?tab=notes`} className="link">{(n.account as unknown as { business: string } | null)?.business}</Link>
+                        <Link prefetch={false} href={`/accounts/${n.account_id}?tab=notes`} className="link">{(n.account as unknown as { business: string } | null)?.business}</Link>
                         <time>{fmtDate(n.created_at)}</time>
                       </div>
                       <p className="small">

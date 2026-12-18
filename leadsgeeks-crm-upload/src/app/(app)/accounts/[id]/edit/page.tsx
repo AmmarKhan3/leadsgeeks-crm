@@ -27,7 +27,7 @@ export default async function EditAccountPage({ params }: { params: Promise<{ id
       <PageTitle title={`Edit ${a.business}`} />
       <div className="row small">
         <Link href="/accounts" className="link">Accounts</Link><span className="faint">/</span>
-        <Link href={`/accounts/${a.id}`} className="link">{a.business}</Link><span className="faint">/</span><span className="muted">Edit</span>
+        <Link prefetch={false} href={`/accounts/${a.id}`} className="link">{a.business}</Link><span className="faint">/</span><span className="muted">Edit</span>
       </div>
       <PageHead title={`Edit ${a.business}`} sub="Business details, contacts, services and website ownership." />
       <form action={updateAccount.bind(null, a.id)} className="stack" style={{ gap: 16 }}>
@@ -102,7 +102,7 @@ export default async function EditAccountPage({ params }: { params: Promise<{ id
         </div>
 
         <div className="row" style={{ justifyContent: "flex-end" }}>
-          <Link href={`/accounts/${a.id}`} className="btn">Cancel</Link>
+          <Link prefetch={false} href={`/accounts/${a.id}`} className="btn">Cancel</Link>
           <button className="btn primary">Save changes</button>
         </div>
       </form>

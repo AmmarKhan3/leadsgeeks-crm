@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { getProfile, createClient } from "@/lib/supabase/server";
+import { getProfile, createClient, getAuthUser } from "@/lib/supabase/server";
 import { ROLES } from "@/lib/constants";
 import { perms } from "@/lib/perms";
 import { Pill, PageHead, Switch } from "@/components/ui";
@@ -73,9 +73,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   const bot = slackDmEnabled();
   const { data: mine } = await supabase.from("profiles").select("notify_prefs, slack_user_id").eq("id", me.id).maybeSingle();
   const prefs = (mine?.notify_prefs ?? {}) as NotifyPrefs;
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await getAuthUser();
   const factor = verifiedTotp(user);
   const [left, { data: signIns }] = await Promise.all([
     backupCodesLeft(me.id),

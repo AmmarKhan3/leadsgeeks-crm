@@ -1,5 +1,6 @@
+import { cache } from "react";
 import { createClient, type Profile } from "@/lib/supabase/server";
-import { BILLABLE_STATUSES, type AccountStatus, type CheckStatus } from "@/lib/constants";
+import { BILLABLE_STATUSES, STATUSES, type AccountStatus, type CheckStatus } from "@/lib/constants";
 import { thisMonth, lastMonth } from "@/lib/format";
 import { regionSearch } from "@/lib/address";
 
@@ -36,7 +37,9 @@ export type AccountFilters = { q?: string; status?: string; service?: string; in
 export async function listAccounts(opts: AccountFilters = {}) {
   const supabase = await createClient();
   let query = supabase.from("accounts").select(ACCOUNT_LIST_COLS).order("business");
-  if (opts.status) query = query.eq("status", opts.status);
+  // a value from the URL: one that is not a status (e.g. "active") would make the database refuse the whole query
+  const status = STATUSES.find((x) => x.toLowerCase() === (opts.status ?? "").toLowerCase());
+  if (status) query = query.eq("status", status);
   if (opts.industry) query = query.eq("industry", opts.industry);
   if (opts.state) query = query.eq("state", opts.state);
   if (opts.service) query = query.contains("services", [opts.service]);
@@ -61,34 +64,71 @@ export type AccountExtras = {
   pay: { state: "paid" | "due" | "overdue" | "na"; days?: number; date?: string };
 };
 
-export async function accountExtras(accounts: Pick<AccountRow, "id" | "status" | "approval" | "client_since">[], withBilling: boolean) {
+type ExtrasData = {
+  checks: { account_id: string; status: string }[];
+  reports: { account_id: string; month: string }[];
+  billing: { account_id: string; mrr: number; billing_day: number; method: string }[];
+  upsells: { account_id: string; amount: number }[];
+  payments: { account_id: string; month: string; collected_on: string }[];
+};
+
+/**
+ * The rows behind accountExtras, for every account this person can see (row-level security limits them).
+ * Not tied to a list of ids, so a page can start it at the same time as listAccounts().
+ */
+export async function loadExtras(withBilling: boolean): Promise<ExtrasData> {
   const supabase = await createClient();
-  const ids = accounts.map((a) => a.id);
+  const tm = thisMonth();
+  const none = Promise.resolve({ data: [] });
+  const [checks, reports, billing, upsells, payments] = await Promise.all([
+    // "Not needed" items are never counted, so they are not fetched
+    supabase.from("checklist_items").select("account_id, status").neq("status", "none"),
+    supabase.from("reports").select("account_id, month").order("month", { ascending: false }),
+    withBilling ? supabase.from("billing").select("account_id, mrr, billing_day, method") : none,
+    withBilling ? supabase.from("upsells").select("account_id, amount").eq("recurring", true) : none,
+    withBilling ? supabase.from("payments").select("account_id, month, collected_on").gte("month", tm + "-01") : none,
+  ]);
+  return {
+    checks: (checks.data ?? []) as ExtrasData["checks"],
+    reports: (reports.data ?? []) as ExtrasData["reports"],
+    billing: (billing.data ?? []) as ExtrasData["billing"],
+    upsells: (upsells.data ?? []) as ExtrasData["upsells"],
+    payments: (payments.data ?? []) as ExtrasData["payments"],
+  };
+}
+
+const groupBy = <T extends { account_id: string }>(rows: T[]) => {
+  const m = new Map<string, T[]>();
+  for (const r of rows) {
+    const list = m.get(r.account_id);
+    if (list) list.push(r);
+    else m.set(r.account_id, [r]);
+  }
+  return m;
+};
+
+/** Per-account rollups from loadExtras() data. */
+export function computeExtras(accounts: Pick<AccountRow, "id" | "status" | "approval" | "client_since">[], d: ExtrasData) {
   const out = new Map<string, AccountExtras>();
-  if (!ids.length) return out;
   const lm = lastMonth();
   const tm = thisMonth();
-  const [{ data: checks }, { data: reports }, billing, upsells, payments] = await Promise.all([
-    supabase.from("checklist_items").select("account_id, status").in("account_id", ids),
-    supabase.from("reports").select("account_id, month").in("account_id", ids).order("month", { ascending: false }),
-    withBilling ? supabase.from("billing").select("account_id, mrr, billing_day, method").in("account_id", ids) : Promise.resolve({ data: [] as { account_id: string; mrr: number; billing_day: number; method: string }[] }),
-    withBilling ? supabase.from("upsells").select("account_id, amount, recurring").in("account_id", ids).eq("recurring", true) : Promise.resolve({ data: [] as { account_id: string; amount: number; recurring: boolean }[] }),
-    withBilling ? supabase.from("payments").select("account_id, month, collected_on").in("account_id", ids).gte("month", tm + "-01") : Promise.resolve({ data: [] as { account_id: string; month: string; collected_on: string }[] }),
-  ]);
+  const checks = groupBy(d.checks), reports = groupBy(d.reports), upsells = groupBy(d.upsells), payments = groupBy(d.payments);
+  const billing = new Map(d.billing.map((b) => [b.account_id, b]));
   const today = new Date();
   for (const a of accounts) {
-    const cs = (checks ?? []).filter((c) => c.account_id === a.id && c.status !== "none");
+    const cs = (checks.get(a.id) ?? []).filter((c) => c.status !== "none");
     const access = { have: cs.filter((c) => c.status === "have").length, total: cs.length, requested: cs.filter((c) => c.status === "requested").length, pending: cs.filter((c) => c.status === "pending").length };
-    const rep = (reports ?? []).find((r) => r.account_id === a.id);
+    const reps = reports.get(a.id) ?? []; // newest first
+    const rep = reps[0];
     const live = a.approval === "approved";
     const billable = BILLABLE_STATUSES.includes(a.status) && live;
     const needsReport = billable && a.client_since.slice(0, 7) < lm;
-    const missingReport = needsReport && !(reports ?? []).some((r) => r.account_id === a.id && r.month.startsWith(lm));
-    const b = (billing.data ?? []).find((x) => x.account_id === a.id);
-    const mrr = b ? Number(b.mrr) + (upsells.data ?? []).filter((u) => u.account_id === a.id).reduce((s, u) => s + Number(u.amount), 0) : 0;
+    const missingReport = needsReport && !reps.some((r) => r.month.startsWith(lm));
+    const b = billing.get(a.id);
+    const mrr = b ? Number(b.mrr) + (upsells.get(a.id) ?? []).reduce((s, u) => s + Number(u.amount), 0) : 0;
     let pay: AccountExtras["pay"] = { state: "na" };
     if (b && billable) {
-      const paid = (payments.data ?? []).find((p) => p.account_id === a.id && p.month.startsWith(tm));
+      const paid = (payments.get(a.id) ?? []).find((p) => p.month.startsWith(tm));
       if (paid) pay = { state: "paid", date: paid.collected_on };
       else {
         const due = new Date(today.getFullYear(), today.getMonth(), b.billing_day);
@@ -99,6 +139,12 @@ export async function accountExtras(accounts: Pick<AccountRow, "id" | "status" |
     out.set(a.id, { access, lastReport: rep?.month ?? null, missingReport, mrr, billingDay: b?.billing_day ?? null, method: b?.method ?? null, pay });
   }
   return out;
+}
+
+/** loadExtras + computeExtras for a list of accounts already loaded. */
+export async function accountExtras(accounts: Pick<AccountRow, "id" | "status" | "approval" | "client_since">[], withBilling: boolean) {
+  if (!accounts.length) return new Map<string, AccountExtras>();
+  return computeExtras(accounts, await loadExtras(withBilling));
 }
 
 export type Account = AccountRow & {
@@ -125,7 +171,8 @@ export type Account = AccountRow & {
   contacts: { id: string; name: string; title: string | null; phone: string | null; email: string | null; is_primary: boolean }[];
 };
 
-export async function getAccount(id: string) {
+/** One account with its team and contacts. Cached per request (the page title and the page both ask). */
+export const getAccount = cache(async (id: string) => {
   const supabase = await createClient();
   const { data } = await supabase
     .from("accounts")
@@ -135,7 +182,7 @@ export async function getAccount(id: string) {
     .eq("id", id)
     .maybeSingle();
   return (data as unknown as Account | null) ?? null;
-}
+});
 
 export type ChecklistRow = {
   item_key: string;

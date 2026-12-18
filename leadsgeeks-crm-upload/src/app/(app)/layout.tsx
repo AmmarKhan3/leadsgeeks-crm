@@ -20,12 +20,12 @@ async function markAllRead() {
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   // second line of defence behind the proxy: nothing renders until two-step verification has passed
-  const mfa = await mfaState();
+  const [mfa, profile] = await Promise.all([mfaState(), getProfile()]);
   if (mfa.state === "signed-out") redirect("/login");
   if (mfa.state === "inactive") redirect("/deactivated");
   if (mfa.state === "setup") redirect("/mfa/setup");
   if (mfa.state === "verify") redirect("/mfa");
-  const me = await getProfile();
+  const me = profile;
   if (!me) redirect("/deactivated");
   const p = perms(me.role);
   const supabase = await createClient();

@@ -31,7 +31,7 @@ export function AccountsTable({ rows, extras, compact, showMoney, emptyTitle, em
             return (
               <tr key={a.id} className="clickable">
                 <td>
-                  <Link href={`/accounts/${a.id}`} className="biz rowlink">{a.business}</Link>
+                  <Link prefetch={false} href={`/accounts/${a.id}`} className="biz rowlink">{a.business}</Link>
                   <span className="sub">
                     {a.city}, <span title={`${regionName(a.state)}, ${countryName(a.country)}`}>{a.state}</span>
                   </span>

@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { getProfile } from "@/lib/supabase/server";
 import { perms } from "@/lib/perms";
-import { listAccounts, accountExtras, listTeam, type AccountFilters } from "@/lib/data";
+import { listAccounts, loadExtras, computeExtras, listTeam, type AccountFilters } from "@/lib/data";
 import { STATUSES, SERVICES, INDUSTRY_GROUPS, ROLES } from "@/lib/constants";
 import { PageHead } from "@/components/ui";
 import { COUNTRIES, regionsOf } from "@/lib/address";
@@ -17,8 +17,11 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
   const sp = await searchParams;
   const me = (await getProfile())!;
   const p = perms(me.role);
-  const [all, list] = await Promise.all([listAccounts(), listAccounts(sp)]);
-  const [extras, team] = await Promise.all([accountExtras(list, p.billing), p.seesAll ? listTeam() : Promise.resolve([])]);
+  // all independent, so they run at once; with no filter set the full list is the shown list
+  const filtered = (["q", "status", "service", "industry", "state", "owner"] as const).some((k) => sp[k]);
+  const allP = listAccounts();
+  const [all, list, extrasData, team] = await Promise.all([allP, filtered ? listAccounts(sp) : allP, loadExtras(p.billing), p.seesAll ? listTeam() : Promise.resolve([])]);
+  const extras = computeExtras(list, extrasData);
 
   const count = (f: (a: (typeof all)[number]) => boolean) => all.filter(f).length;
   const defs: FilterDef[] = [

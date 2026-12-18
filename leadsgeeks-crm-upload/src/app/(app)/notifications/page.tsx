@@ -33,7 +33,7 @@ export default async function NotificationsPage() {
         {items?.length ? (
           <div className="notif" style={{ position: "static", width: "auto", maxWidth: "none", border: 0, boxShadow: "none" }}>
             {items.map((n) => (
-              <Link key={n.id} href={n.account_id ? `/accounts/${n.account_id}` : "/notifications"} className={`ni ${n.read ? "" : "unread"}`} style={{ textDecoration: "none" }}>
+              <Link prefetch={false} key={n.id} href={n.account_id ? `/accounts/${n.account_id}` : "/notifications"} className={`ni ${n.read ? "" : "unread"}`} style={{ textDecoration: "none" }}>
                 <span className="ic"><Icon n={ICON[n.type] ?? "bell"} /></span>
                 <div>
                   <div>{n.text}</div>
