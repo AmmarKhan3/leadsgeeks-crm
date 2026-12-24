@@ -127,6 +127,7 @@ test("overdue: past the due day, unpaid, not yet reminded this cycle; short mont
   const acc = (id: string, extra: object = {}) => ({ id, business: id, status: "Active", approval: "approved", client_since: "2025-01-01", cs_id: "cs1", ...extra });
   const res = findOverdue({
     today: "2026-02-28",
+    countingFrom: "2020-01",
     accounts: [acc("late"), acc("paid"), acc("reminded"), acc("notyet"), acc("pending", { approval: "pending" }), acc("churned", { status: "Churned" }), acc("day31"), acc("new", { client_since: "2026-02-20" })],
     billing: [
       { account_id: "late", billing_day: 5 }, { account_id: "paid", billing_day: 5 }, { account_id: "reminded", billing_day: 5 },

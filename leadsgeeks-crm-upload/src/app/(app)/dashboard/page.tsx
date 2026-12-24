@@ -6,7 +6,8 @@ import { SubmitButton } from "@/components/submit-button";
 import { getProfile, createClient } from "@/lib/supabase/server";
 import { perms } from "@/lib/perms";
 import { listAccounts, loadExtras, computeExtras } from "@/lib/data";
-import { firstName, fmtDate, lastMonth, monthLabel, thisMonth, daysUntil } from "@/lib/format";
+import { businessToday, prevMonth } from "@/lib/schedule";
+import { firstName, fmtDate, monthLabel, daysUntil } from "@/lib/format";
 import { itemLabel } from "@/lib/constants";
 import { Stat, Person, Empty, Pill, Avatar, TeamStack, ApprovalChip, PageHead } from "@/components/ui";
 import { Icon } from "@/components/icons";
@@ -48,8 +49,8 @@ const loadSide = cache(async () => {
 
 const derive = cache(async (me: Profile) => {
   const p = perms(me.role);
-  const lm = lastMonth();
-  const tm = thisMonth();
+  const tm = businessToday().slice(0, 7);
+  const lm = prevMonth(tm);
   const { accounts, extrasData, requests } = await loadCore(me);
   const live = accounts.filter((a) => a.approval === "approved");
   const extras = computeExtras(accounts, extrasData);
@@ -146,7 +147,7 @@ async function Stats({ me }: { me: Profile }) {
   return (
       <div className="grid c5">
         <Stat label={p.seesAll ? "All accounts" : "My accounts"} value={accounts.length} detail={`${active} active · ${onboarding.length} onboarding`} href="/accounts" />
-        <Stat label="Reports missing" value={missing.length} detail={`${monthLabel(lm)} reports due`} alert={!!missing.length} />
+        <Stat label="Reports missing" value={missing.length} detail={`${monthLabel(lm)} reports past their report day`} alert={!!missing.length} />
         <Stat label="Access gaps" value={gapsAll.length} detail={`${gapItems} item${gapItems === 1 ? "" : "s"} still requested`} alert={!!gapsAll.length} />
         <Stat label="Requests for me" value={forMe.length} detail={forMe.length ? `${forMeLate.length} overdue · ${forMe.length - forMeLate.length} on time` : "Nothing waiting on you"} alert={!!forMeLate.length} />
         {p.billing ? (
@@ -172,7 +173,7 @@ async function Cards({ me }: { me: Profile }) {
     ...accounts.filter((a) => a.approval === "rejected").map((a) => ({ tone: "bad" as const, id: a.id, business: a.business, t: "Rejected by admin", s: "Fix the details and resubmit" })),
     ...(p.reassign ? [] : accounts.filter((a) => !a.backend.length && a.approval !== "rejected")).map((a) => ({ tone: "warn" as const, id: a.id, business: a.business, t: "Backend team not assigned yet", s: `Waiting on ${a.lead?.name ?? "the team lead"} (team lead)` })),
     ...live.filter((a) => a.status === "Onboarding" && a.backend.length).map((a) => { const st = extras.get(a.id)!.access; return { tone: "info" as const, id: a.id, business: a.business, tab: "checklist", t: `Onboarding · ${st.have} of ${st.total} accesses in hand`, s: st.requested ? `${st.requested} still requested from the client` : "All access collected, ready to go Active" }; }),
-    ...missing.map((a) => ({ tone: "bad" as const, id: a.id, business: a.business, tab: "reports", t: `${monthLabel(lm)} report not uploaded`, s: a.backend.length ? `SEO: ${(a.backend.find((b) => b.specialty === "SEO") ?? a.backend[0]).profile?.name}` : "No backend assigned" })),
+    ...missing.map((a) => ({ tone: "bad" as const, id: a.id, business: a.business, tab: "reports", t: `${monthLabel(lm)} report ${extras.get(a.id)!.report.days} day${extras.get(a.id)!.report.days === 1 ? "" : "s"} late`, s: a.backend.length ? `SEO: ${(a.backend.find((b) => b.specialty === "SEO") ?? a.backend[0]).profile?.name}` : "No backend assigned" })),
     ...gapsAll.filter((a) => a.status !== "Onboarding").map((a) => { const n = extras.get(a.id)!.access.requested; return { tone: "warn" as const, id: a.id, business: a.business, tab: "checklist", t: `${n} access item${n > 1 ? "s" : ""} still requested`, s: (reqItems[a.id] ?? []).map(itemLabel).slice(0, 3).join(", ") }; }),
     ...overdue.map((a) => { const s = extras.get(a.id)!; return { tone: "bad" as const, id: a.id, business: a.business, tab: "billing", t: `${monthLabel(tm)} payment ${s.pay.days} day${s.pay.days === 1 ? "" : "s"} overdue`, s: <><Money value={s.mrr} /> · due {fmtDate(s.pay.date)} · {s.method}</> }; }),
     ...dueSoon.map((a) => { const s = extras.get(a.id)!; return { tone: "info" as const, id: a.id, business: a.business, tab: "billing", t: `Payment due ${s.pay.days === 0 ? "today" : `in ${s.pay.days} day${s.pay.days === 1 ? "" : "s"}`}`, s: <><Money value={s.mrr} /> · {fmtDate(s.pay.date)} · {s.method}</> }; }),

@@ -12,9 +12,10 @@ import { vaultAccess } from "@/lib/vault-core";
 import { vaultEnabled } from "@/lib/crypto";
 import { askStateFor, loginRequests, vaultLogins } from "@/lib/vault";
 import { LoginsView } from "../../logins/logins-view";
-import { getAccount, getChecklist, listTeam, ownerLabel, ord, type Account } from "@/lib/data";
+import { getAccount, getChecklist, getCountingFrom, listTeam, ownerLabel, ord, type Account } from "@/lib/data";
+import { businessToday, ordinal, paymentsCount, prevMonth, reportState } from "@/lib/schedule";
 import { CHANGE_AREAS, ROLES, CHECKLIST_ITEMS, neededItems, type Role, type CheckStatus } from "@/lib/constants";
-import { fmtDate, fmtDateTime, monthLabel, thisMonth, lastMonth, daysUntil } from "@/lib/format";
+import { fmtDate, fmtDateTime, monthLabel, daysUntil } from "@/lib/format";
 import { Person, StatusPill, ApprovalChip, Pill, Empty, Avatar, TeamList, Tags, Stat, Banner } from "@/components/ui";
 import { Icon } from "@/components/icons";
 import { Money } from "@/components/money";
@@ -40,14 +41,16 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
   const p = perms(me.role);
   const tab: Tab = sp.tab ?? "overview";
   const supabase = await createClient();
-  const lm = lastMonth();
+  const today = businessToday();
+  const lm = prevMonth(today.slice(0, 7)); // the month this month's report covers
   // The header and the tab badges load first (the badges in one database call, under the person's own row-level
   // security); each tab then loads only its own data, inside a Suspense boundary so the page shows at once.
-  const [a, counts, team, loginCount] = await Promise.all([
+  const [a, counts, team, loginCount, countingFrom] = await Promise.all([
     getAccount(id),
     supabase.rpc("account_tab_counts", { p_account: id, p_last_month: `${lm}-01` }).single(),
     p.reassign ? listTeam() : Promise.resolve([]),
     supabase.from("vault_logins").select("id", { count: "exact", head: true }).eq("account_id", id),
+    getCountingFrom(),
   ]);
   if (!a) notFound();
   // who may see this client's logins (the database checks the same rule again on every call)
@@ -62,7 +65,9 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
   const rel = CHECKLIST_ITEMS.filter((it) => statusOf(it.key) !== "none");
   const have = rel.filter((it) => statusOf(it.key) === "have").length;
   const requested = rel.filter((it) => statusOf(it.key) === "requested").length;
-  const missingReport = live && ["Active", "Past due"].includes(a.status) && a.client_since.slice(0, 7) < lm && !c.has_last_month_report;
+  // this month's report (covers last month), judged against the client's report day and the clean start
+  const report = reportState({ today, dueDay: a.report_due_day, clientSince: a.client_since, status: a.status, approval: a.approval, uploaded: c.has_last_month_report, countingFrom });
+  const missingReport = report.state === "late";
 
   const tabs: [Tab, string, React.ReactNode][] = [
     ["overview", "Overview", null],
@@ -294,14 +299,16 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
     return (
       <>
         {missing ? (
-          <Banner tone="warn" icon="alert"><b>{monthLabel(lm)} report is overdue.</b> {canUpload ? "Upload it from the button on the right." : `${seo?.profile?.name ?? "The backend owner"} hasn't uploaded it yet.`}</Banner>
+          <Banner tone="warn" icon="alert"><b>{monthLabel(lm)} report is {report.days} day{report.days === 1 ? "" : "s"} late</b> (was due {fmtDate(report.due)}). {canUpload ? "Upload it from the button on the right." : `${seo?.profile?.name ?? "The backend owner"} hasn't uploaded it yet.`}</Banner>
+        ) : report.state === "today" || report.state === "upcoming" ? (
+          <Banner tone="info" icon="info"><b>{monthLabel(lm)} report is due {report.state === "today" ? "today" : `${fmtDate(report.due)} (in ${report.days} day${report.days === 1 ? "" : "s"})`}.</b></Banner>
         ) : a.status === "Onboarding" ? (
           <Banner tone="info" icon="info">First report is due after the first full month of service.</Banner>
         ) : null}
         <div className="card">
           <div className="card-h">
             <h3>Monthly reports</h3>
-            <span className="muted small">{reports.length} on file</span>
+            <span className="muted small">{reports.length} on file · due on the {ordinal(a.report_due_day)} of each month, covering the month before</span>
             <div className="spacer" />
             {canUpload && live ? <UploadReportButton accountId={a.id} csName={a.cs?.name} missingMonth={missing ? lm : null} /> : canUpload ? <span className="muted small">Reports start after admin approval</span> : null}
           </div>
@@ -336,14 +343,16 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
       supabase.from("upsells").select("*, seller:profiles(name)").eq("account_id", a.id).order("sold_on", { ascending: false }),
       supabase.from("payments").select("*, collector:profiles(name)").eq("account_id", a.id).order("month", { ascending: false }).limit(36),
     ]);
-    const tm = thisMonth();
+    const tm = today.slice(0, 7);
     const recurring = (ups ?? []).filter((u) => u.recurring).reduce((s, u) => s + Number(u.amount), 0);
     const effective = b ? Number(b.mrr) + recurring : 0;
     const paid = (pays ?? []).find((p) => p.month.startsWith(tm));
     const billable = live && ["Active", "Past due"].includes(a.status);
     let st: { state: string; v: string; d: string; alert?: boolean; date?: string } = { state: "na", v: "—", d: a.status === "Onboarding" ? "First charge after onboarding" : `${a.status}, not billed` };
     if (paid) st = { state: "paid", v: "Paid", d: `Received ${fmtDate(paid.collected_on)}` };
-    else if (b && billable) {
+    else if (b && billable && !paymentsCount(tm, countingFrom)) st = { state: "na", v: "—", d: `Payments count from ${monthLabel(countingFrom)}` };
+    // payments count from the clean start; earlier months are never due or overdue
+    else if (b && billable && paymentsCount(tm, countingFrom)) {
       const due = new Date(new Date().getFullYear(), new Date().getMonth(), b.billing_day);
       const days = Math.round((due.getTime() - new Date(new Date().toDateString()).getTime()) / 86400000);
       st = days >= 0 ? { state: "due", v: days === 0 ? "Due today" : `Due in ${days} day${days === 1 ? "" : "s"}`, d: fmtDate(due), date: due.toISOString().slice(0, 10) } : { state: "overdue", v: `${-days} day${-days === 1 ? "" : "s"} overdue`, d: `Was due ${fmtDate(due)}`, alert: true, date: due.toISOString().slice(0, 10) };

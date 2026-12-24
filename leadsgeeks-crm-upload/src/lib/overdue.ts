@@ -17,6 +17,8 @@ export type OverdueInput = {
   paidThisMonth: Set<string>; // account ids with a payment for this month
   remindedThisMonth: Set<string>; // account ids already reminded this billing cycle
   billable: string[];
+  /** the clean start (YYYY-MM): months before it are never overdue */
+  countingFrom?: string;
 };
 
 /**
@@ -29,6 +31,7 @@ export function findOverdue(i: OverdueInput) {
   const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
   const cycle = `${i.today.slice(0, 7)}-01`;
   const out: { id: string; business: string; cs_id: string | null; due: string; cycle: string }[] = [];
+  if (i.today.slice(0, 7) < (i.countingFrom || "2027-01")) return out;
   for (const a of i.accounts) {
     if (a.approval !== "approved" || !i.billable.includes(a.status)) continue;
     const b = i.billing.find((x) => x.account_id === a.id);

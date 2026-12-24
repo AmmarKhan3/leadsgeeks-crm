@@ -49,6 +49,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           Logins
         </NavLink>
       ) : null}
+      {p.reassign ? <NavLink href="/report-days" icon="calendar">Report days</NavLink> : null}
       {p.manageUsers ? (
         <>
           <div className="nav-label">Admin</div>

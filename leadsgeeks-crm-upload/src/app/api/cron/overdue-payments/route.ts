@@ -22,12 +22,13 @@ export async function GET(request: NextRequest) {
   const admin = createAdminClient();
   const month = now.date.slice(0, 7);
   const cycle = `${month}-01`;
-  const [{ data: accounts }, { data: billing }, { data: paid }, { data: reminded }, { data: admins }] = await Promise.all([
+  const [{ data: accounts }, { data: billing }, { data: paid }, { data: reminded }, { data: admins }, { data: start }] = await Promise.all([
     admin.from("accounts").select("id, business, status, approval, client_since, cs_id").eq("approval", "approved").in("status", BILLABLE_STATUSES),
     admin.from("billing").select("account_id, billing_day"),
     admin.from("payments").select("account_id").eq("month", cycle),
     admin.from("payment_reminders").select("account_id").eq("cycle", cycle),
     admin.from("profiles").select("id").eq("role", "admin").eq("active", true),
+    admin.from("app_settings").select("value").eq("key", "counting_from").maybeSingle(),
   ]);
   const overdue = findOverdue({
     today: now.date,
@@ -36,6 +37,7 @@ export async function GET(request: NextRequest) {
     paidThisMonth: new Set((paid ?? []).map((p) => p.account_id)),
     remindedThisMonth: new Set((reminded ?? []).map((r) => r.account_id)),
     billable: BILLABLE_STATUSES,
+    countingFrom: typeof start?.value === "string" ? start.value : undefined,
   });
 
   let sent = 0;

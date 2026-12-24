@@ -8,7 +8,7 @@ import type { AccountRow } from "../src/lib/data.ts";
 import type { FinderItem } from "../src/app/(app)/finder-actions.ts";
 
 const row = (o: Partial<AccountRow>): AccountRow => ({
-  id: "1", business: "Charlotte Window Cleaning", industry: "Window cleaning", status: "Active", city: "Charlotte", state: "NC", country: "US",
+  id: "1", report_due_day: 5, business: "Charlotte Window Cleaning", industry: "Window cleaning", status: "Active", city: "Charlotte", state: "NC", country: "US",
   phone: "(704) 555-0100", email: "hello@cwc.example", zip: "28202", approval: "approved", approval_requested_by: null, approval_requested_at: null,
   created_at: "", cs_id: "cs1", lead_id: null, sales_id: null, services: ["SEO", "GBP"], platform: "WordPress", client_since: "2025-01-01",
   cs: null, lead: null, requester: null, backend: [{ user_id: "be1", specialty: "SEO", profile: null }], ...o,
