@@ -14,14 +14,21 @@ function CodeField({ label, hint, backup }: { label: string; hint?: string; back
       {backup ? (
         <input type="text" id="mfa-code" name="code" className="mfa-code" placeholder="12345-67890" autoComplete="off" required autoFocus />
       ) : (
-        <input type="text" id="mfa-code" name="code" className="mfa-code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} pattern="[0-9]{6}" placeholder="000000" required autoFocus />
+        <input
+          type="text" id="mfa-code" name="code" className="mfa-code" inputMode="numeric" autoComplete="one-time-code" placeholder="000000" required autoFocus
+          // keep only digits, so "123 456" or a pasted code with spaces still works (no maxLength: it cut pasted codes short)
+          onInput={(e) => { const el = e.currentTarget; const d = el.value.replace(/\D/g, "").slice(0, 6); if (d !== el.value) el.value = d; }}
+        />
       )}
       {hint ? <span className="hint">{hint}</span> : null}
     </div>
   );
 }
 
-const Err = ({ text }: { text?: string }) => (text ? <div className="banner bad"><Icon n="alert" /><div className="small">{text}</div></div> : null);
+/** "7:42 PM" in the person's own time zone. */
+const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+const Err = ({ text, retryAt }: { text?: string; retryAt?: string }) =>
+  text ? <div className="banner bad"><Icon n="alert" /><div className="small">{text}{retryAt ? ` Try again after ${clock(retryAt)}.` : ""}</div></div> : null;
 
 export function SignInStep({
   view, next, name, email, role, masked, canEmail, backupLeft, notice,
@@ -39,7 +46,7 @@ export function SignInStep({
         <>
           <h2>Two-step verification</h2>
           <MfaWho name={name} email={email} role={role} />
-          <Err text={state?.error ?? notice?.text} />
+          <Err text={state?.error ?? notice?.text} retryAt={state?.retryAt} />
           <CodeField label="Code from your authenticator app" hint="Open Google Authenticator and enter the 6-digit code shown next to LeadsGeeks CRM." />
           <label className="switch"><input type="checkbox" name="trust" value="1" /><i /><span className="small">Trust this browser for 30 days</span></label>
           <button className="btn primary block" type="submit" disabled={pending}>{pending ? "Checking…" : "Verify and sign in"}</button>
@@ -52,7 +59,7 @@ export function SignInStep({
         <>
           <h2>Check your email</h2>
           <MfaWho name={name} email={email} role={role} />
-          <Err text={state?.error ?? notice?.text} />
+          <Err text={state?.error ?? notice?.text} retryAt={state?.retryAt} />
           <div className="banner info"><Icon n="info" /><div className="small">We sent a 6-digit code to <b>{masked}</b>. It expires in 10 minutes and works once.</div></div>
           <CodeField label="Code from the email" />
           <label className="switch"><input type="checkbox" name="trust" value="1" /><i /><span className="small">Trust this browser for 30 days</span></label>
@@ -66,7 +73,7 @@ export function SignInStep({
         <>
           <h2>Use a backup code</h2>
           <MfaWho name={name} email={email} role={role} />
-          <Err text={state?.error ?? notice?.text} />
+          <Err text={state?.error ?? notice?.text} retryAt={state?.retryAt} />
           <CodeField label="One of your saved backup codes" hint={`${backupLeft} of 8 codes left. Each works once.`} backup />
           <label className="switch"><input type="checkbox" name="trust" value="1" /><i /><span className="small">Trust this browser for 30 days</span></label>
           <button className="btn primary block" type="submit" disabled={pending}>{pending ? "Checking…" : "Verify and sign in"}</button>
@@ -136,13 +143,20 @@ export function SetupStep({
     );
   }
   const key = enrollment.secret.replace(/(.{4})/g, "$1 ").trim();
+  return <SetupForm {...{ name, email, role, enrollment, keyText: key, state, action, pending }} />;
+}
+
+function SetupForm({
+  name, email, role, enrollment, keyText: key, state, action, pending,
+}: Who & { enrollment: { factorId: string; qr: string; secret: string }; keyText: string; state: MfaResult; action: (fd: FormData) => void; pending: boolean }) {
+  const [copied, setCopied] = useState("");
   return (
     <form action={action} className="form">
       <input type="hidden" name="factorId" value={enrollment.factorId} />
       <h2>Set up two-step verification</h2>
       <MfaWho name={name} email={email} role={role} />
       <div className="banner warn"><Icon n="info" /><div className="small">Required for everyone at LeadsGeeks. It takes about a minute and you only do it once per phone.</div></div>
-      <Err text={state?.error} />
+      <Err text={state?.error} retryAt={state?.retryAt} />
       <ol className="mfa-steps">
         <li><b>Install Google Authenticator</b> on your phone (App Store or Google Play). Any authenticator app works.</li>
         <li>
@@ -153,12 +167,21 @@ export function SetupStep({
             <div>
               <div className="eyebrow">Setup key</div>
               <div className="mono mfa-key">{key}</div>
+              <div className="row" style={{ gap: 8, marginTop: 4 }}>
+                <button
+                  className="btn sm" type="button"
+                  onClick={() => navigator.clipboard?.writeText(enrollment.secret).then(() => setCopied("Key copied"), () => setCopied("Copy failed: type it by hand"))}
+                >
+                  Copy key
+                </button>
+                {copied ? <span className="small muted" aria-live="polite">{copied}</span> : null}
+              </div>
               <div className="faint small">Account: LeadsGeeks CRM ({email})</div>
             </div>
           </div>
         </li>
         <li>
-          <b>Enter the 6-digit code</b> the app shows, to confirm it works.
+          <b>Enter the 6-digit code</b> the app shows, to confirm it works. Codes change every 30 seconds: type the newest one.
           <CodeField label="Code from the app" />
         </li>
       </ol>

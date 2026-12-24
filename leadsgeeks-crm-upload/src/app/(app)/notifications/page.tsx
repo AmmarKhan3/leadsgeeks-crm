@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { SubmitButton } from "@/components/submit-button";
 import { revalidatePath } from "next/cache";
 import { getProfile, createClient } from "@/lib/supabase/server";
 import { fmtDateTime } from "@/lib/format";
@@ -27,7 +28,7 @@ export default async function NotificationsPage() {
     <>
       <PageTitle title="Notifications" />
       <PageHead title="Notifications" sub={`${unread} unread`}>
-        <form action={markAllRead}><button className="btn sm">Mark all read</button></form>
+        <form action={markAllRead}><SubmitButton className="btn sm">Mark all read</SubmitButton></form>
       </PageHead>
       <div className="card" style={{ maxWidth: 760 }}>
         {items?.length ? (

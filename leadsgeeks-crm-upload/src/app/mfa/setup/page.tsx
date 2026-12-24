@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { safeNext, verifiedTotp } from "@/lib/mfa";
+import { setupEnrollment } from "@/lib/totp-setup";
 import { loginName } from "@/lib/usernames";
 import { MfaShell } from "../shell";
 import { SetupStep } from "../forms";
@@ -21,17 +22,8 @@ export default async function MfaSetupPage({ searchParams }: { searchParams: Pro
   const who = loginName({ username: profile.username, email: user.email });
   const alreadyOn = !!verifiedTotp(user);
 
-  let enrollment: { factorId: string; qr: string; secret: string } | null = null;
-  if (!alreadyOn) {
-    // start fresh: drop half-finished authenticators from earlier visits, then enrol a new one
-    const { data: existing } = await admin.auth.admin.mfa.listFactors({ userId: user.id });
-    for (const f of existing?.factors ?? []) {
-      if (f.status !== "verified") await admin.auth.admin.mfa.deleteFactor({ id: f.id, userId: user.id });
-    }
-    const { data, error } = await supabase.auth.mfa.enroll({ factorType: "totp", issuer: "LeadsGeeks CRM", friendlyName: "Authenticator app" });
-    if (error || !data) throw new Error(error?.message ?? "Could not start setup");
-    enrollment = { factorId: data.id, qr: data.totp.qr_code, secret: data.totp.secret };
-  }
+  // reloads and retries keep the same QR code and key (a new one each time left phones holding an old key)
+  const enrollment = alreadyOn ? null : await setupEnrollment(supabase, user);
 
   return (
     <MfaShell>

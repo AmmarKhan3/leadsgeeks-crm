@@ -5,12 +5,15 @@ import { createClient } from "@/lib/supabase/server";
 import { sendWelcomeOnce } from "@/lib/email";
 import {
   attemptSucceeded, beginAttempt, logSecurity, newBackupCodes, recordPass, safeNext, sendEmailCode, setTrustCookie,
-  redeemBackupCode, redeemEmailCode, verifiedTotp,
+  digitsOnly, redeemBackupCode, redeemEmailCode, verifiedTotp,
 } from "@/lib/mfa";
 
-export type MfaResult = { error?: string; codes?: string[] } | null;
+export type MfaResult = { error?: string; codes?: string[]; retryAt?: string } | null;
 
-const TOO_MANY = "Too many wrong codes. Wait 10 minutes and try again.";
+/** The page shows retryAt in the person's own time zone ("Try again after 7:42"). */
+const tooMany = (retryAt: string): MfaResult => ({ error: "Too many wrong codes.", retryAt });
+
+const WRONG_APP_CODE = "That code didn't match. Codes change every 30 seconds: type the newest one. If it keeps failing, set your phone's clock to automatic.";
 
 async function currentUser() {
   const supabase = await createClient();
@@ -27,15 +30,16 @@ export async function verifySignIn(_prev: MfaResult, formData: FormData): Promis
   const factor = verifiedTotp(user);
   if (!factor) redirect("/mfa/setup");
   const method = String(formData.get("method") ?? "totp");
-  const code = String(formData.get("code") ?? "").trim();
+  const raw = String(formData.get("code") ?? "").trim();
+  const code = method === "backup" ? raw : digitsOnly(raw);
   const next = safeNext(formData.get("next"));
   const trust = formData.get("trust") === "1";
 
   if (method === "backup") {
-    if (!/^\d{5}-?\d{5}$/.test(code)) return { error: "Enter one of your backup codes" };
+    if (!/^\d{5}-?\d{5}$/.test(code.replace(/\s/g, ""))) return { error: "Enter one of your backup codes" };
     const attempt = await beginAttempt(user.id, "backup");
-    if (attempt.blocked) return { error: TOO_MANY };
-    const ok = await redeemBackupCode(user.id, code);
+    if (attempt.blocked) return tooMany(attempt.retryAt);
+    const ok = await redeemBackupCode(user.id, code.replace(/\s/g, ""));
     if (!ok) return { error: "That backup code is wrong or was already used." };
     await attemptSucceeded(attempt.id);
     await recordPass(supabase, user.id, "backup");
@@ -43,7 +47,7 @@ export async function verifySignIn(_prev: MfaResult, formData: FormData): Promis
   } else {
     if (!/^\d{6}$/.test(code)) return { error: "Enter the 6-digit code" };
     const attempt = await beginAttempt(user.id, method === "email" ? "email" : "totp");
-    if (attempt.blocked) return { error: TOO_MANY };
+    if (attempt.blocked) return tooMany(attempt.retryAt);
     if (method === "email") {
       const ok = await redeemEmailCode(user.id, code);
       if (!ok) return { error: "That code is wrong or has expired. Ask for a new one." };
@@ -52,7 +56,7 @@ export async function verifySignIn(_prev: MfaResult, formData: FormData): Promis
       await logSecurity(user.id, "signed in with an emailed code");
     } else {
       const { error } = await supabase.auth.mfa.challengeAndVerify({ factorId: factor.id, code });
-      if (error) return { error: "That code didn't work. Check the time on your phone and use the newest code." };
+      if (error) return { error: WRONG_APP_CODE };
       await attemptSucceeded(attempt.id);
       await logSecurity(user.id, "signed in with the authenticator app");
     }
@@ -76,12 +80,12 @@ export async function confirmSetup(_prev: MfaResult, formData: FormData): Promis
   const { supabase, user } = await currentUser();
   if (verifiedTotp(user)) return { error: "Two-step verification is already on." };
   const factorId = String(formData.get("factorId") ?? "");
-  const code = String(formData.get("code") ?? "").trim();
+  const code = digitsOnly(formData.get("code"));
   if (!/^\d{6}$/.test(code)) return { error: "Enter the 6-digit code" };
   const attempt = await beginAttempt(user.id, "setup");
-  if (attempt.blocked) return { error: TOO_MANY };
+  if (attempt.blocked) return tooMany(attempt.retryAt);
   const { error } = await supabase.auth.mfa.challengeAndVerify({ factorId, code });
-  if (error) return { error: "That code didn't work. Check the time on your phone and enter the newest code." };
+  if (error) return { error: WRONG_APP_CODE };
   await attemptSucceeded(attempt.id);
   const codes = await newBackupCodes(user.id);
   await logSecurity(user.id, "turned on two-step verification");

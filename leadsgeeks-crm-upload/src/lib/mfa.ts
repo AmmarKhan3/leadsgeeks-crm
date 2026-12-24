@@ -80,13 +80,39 @@ export async function logSecurity(userId: string, text: string, by?: string) {
 // ---------------------------------------------------------------- rate limit
 // The attempt is written (as a failure) before the code is checked, then counted, so many requests sent
 // at once cannot all slip under the limit. A correct code turns the row into a success.
-export async function beginAttempt(userId: string, kind: string): Promise<{ id: number | null; blocked: boolean }> {
+// A try made while already locked out is not written at all: counting it would keep pushing the lockout
+// forward, so someone who kept trying could stay locked out for hours.
+export type Attempt = { id: number | null; blocked: false } | { id: null; blocked: true; retryAt: string };
+
+/** When the oldest failure that keeps them over the limit falls out of the 10-minute window. */
+function unlockAt(fails: { at: string }[]) {
+  const i = Math.max(0, fails.length - MAX_FAILS);
+  return new Date(new Date(fails[i].at).getTime() + WINDOW_MS + 1000).toISOString();
+}
+async function recentFails(userId: string) {
+  const since = new Date(Date.now() - WINDOW_MS).toISOString();
+  const { data } = await createAdminClient().from("mfa_attempts").select("id, at").eq("user_id", userId).eq("ok", false).gte("at", since).order("at", { ascending: true }).order("id", { ascending: true });
+  return (data ?? []) as { id: number; at: string }[];
+}
+
+export async function beginAttempt(userId: string, kind: string): Promise<Attempt> {
+  const before = await recentFails(userId);
+  if (before.length >= MAX_FAILS) return { id: null, blocked: true, retryAt: unlockAt(before) };
   const admin = createAdminClient();
   const { data } = await admin.from("mfa_attempts").insert({ user_id: userId, kind, ok: false }).select("id").single();
-  const since = new Date(Date.now() - WINDOW_MS).toISOString();
-  const { count } = await admin.from("mfa_attempts").select("id", { count: "exact", head: true }).eq("user_id", userId).eq("ok", false).gte("at", since);
-  return { id: (data?.id as number | undefined) ?? null, blocked: (count ?? 0) > MAX_FAILS };
+  const id = (data?.id as number | undefined) ?? null;
+  // requests sent at the same moment: only the first ones up to the limit go through
+  const after = await recentFails(userId);
+  if (after.length > MAX_FAILS) {
+    const rank = id == null ? after.length : after.findIndex((r) => r.id === id) + 1 || after.length;
+    if (rank > MAX_FAILS) return { id: null, blocked: true, retryAt: unlockAt(after) };
+  }
+  return { id, blocked: false };
 }
+
+/** Only digits count: "123 456", "123-456" or a pasted code with spaces all become "123456". */
+export const digitsOnly = (v: unknown) => String(v ?? "").replace(/\D/g, "");
+
 export async function attemptSucceeded(id: number | null) {
   if (id != null) await createAdminClient().from("mfa_attempts").update({ ok: true }).eq("id", id);
 }

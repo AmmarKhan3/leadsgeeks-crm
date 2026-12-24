@@ -100,11 +100,17 @@ export async function addNote(accountId: string, formData: FormData) {
   const assignee = String(formData.get("assignee") ?? "") || null;
   const due_on = String(formData.get("due_on") ?? "") || null;
   const is_private = formData.get("is_private") === "1";
-  const { error } = await supabase.from("notes").insert({
+  const { data: saved, error } = await supabase.from("notes").insert({
     account_id: accountId, author: me.id, body, kind, is_private,
     assignee: kind === "request" ? assignee : null, due_on: kind === "request" ? due_on : null, status: kind === "request" ? "open" : null,
-  });
+  }).select("id");
   if (error) throw new Error(error.message);
+  // The database skips an identical note from the same person on this account within 10 seconds (a double
+  // click or a slow connection resending). Then the first copy stands and nobody is notified twice.
+  if (!saved?.length) {
+    revalidatePath(`/accounts/${accountId}`);
+    return;
+  }
   // Who hears about it: the request's assignee, and anyone @tagged in a team note who can see the account.
   // The note's text itself is not sent (it may hold things that should stay in the CRM).
   const team = await teamFor(accountId);

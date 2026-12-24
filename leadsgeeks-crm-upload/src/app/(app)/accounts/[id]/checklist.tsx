@@ -1,4 +1,5 @@
 "use client";
+import { SubmitButton } from "@/components/submit-button";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { isHttpUrl } from "@/lib/urls";
 import { CHECKLIST_GROUPS, CHECK_ORDER, checkLabel, checkHelp, LOGIN_URLS, type CheckStatus } from "@/lib/constants";
@@ -311,7 +312,7 @@ function EditModal({ accountId, itemKey, row, login, canLogins, website, onClose
         </div>
         <div className="modal-f" style={{ margin: "6px -20px -20px" }}>
           <button type="button" className="btn" onClick={onClose}>Cancel</button>
-          <button className="btn primary" disabled={busy}>{busy ? "Saving…" : "Save"}</button>
+          <SubmitButton className="btn primary" disabled={busy} pendingLabel="Saving…">{busy ? "Saving…" : "Save"}</SubmitButton>
         </div>
       </form>
     </Modal>

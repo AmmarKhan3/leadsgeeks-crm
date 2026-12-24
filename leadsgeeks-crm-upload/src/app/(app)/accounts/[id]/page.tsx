@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { SubmitButton } from "@/components/submit-button";
 import { isHttpUrl } from "@/lib/urls";
 import { countryName, regionName } from "@/lib/address";
 import { notFound } from "next/navigation";
@@ -77,7 +78,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
       {a.approval === "pending" ? (
         <Banner tone="warn" icon="shield" actions={p.approve ? (
           <>
-            <form action={decideApproval.bind(null, a.id, true, "")}><button className="btn primary sm"><Icon n="check" /> Approve</button></form>
+            <form action={decideApproval.bind(null, a.id, true, "")}><SubmitButton className="btn primary sm"><Icon n="check" /> Approve</SubmitButton></form>
             <Confirm label="Reject" prompt="Reason for rejecting (the creator sees this)" action={decideApproval.bind(null, a.id, false)} className="btn sm ghost danger" />
           </>
         ) : undefined}>
@@ -86,8 +87,8 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
       ) : a.approval === "rejected" ? (
         <Banner tone="bad" icon="alert" actions={p.approve || a.approval_requested_by === me.id ? (
           <>
-            <form action={resubmit.bind(null, a.id)}><button className="btn primary sm">Resubmit for approval</button></form>
-            {p.approve ? <form action={decideApproval.bind(null, a.id, true, "")}><button className="btn sm"><Icon n="check" /> Approve anyway</button></form> : null}
+            <form action={resubmit.bind(null, a.id)}><SubmitButton className="btn primary sm">Resubmit for approval</SubmitButton></form>
+            {p.approve ? <form action={decideApproval.bind(null, a.id, true, "")}><SubmitButton className="btn sm"><Icon n="check" /> Approve anyway</SubmitButton></form> : null}
           </>
         ) : undefined}>
           <b>Rejected by {a.decider?.name ?? "an admin"} on {fmtDate(a.approval_decided_at)}.</b> {a.approval_reason ?? ""} {p.approve || a.approval_requested_by === me.id ? "Fix the details and resubmit." : ""}
@@ -107,7 +108,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
             {p.editAccount ? (
               <form action={async (fd) => { "use server"; await setStatus(a.id, String(fd.get("status"))); }} className="row" style={{ gap: 6 }}>
                 <StatusSelect status={a.status} />
-                <button className="btn sm ghost" title="Save status">Set</button>
+                <SubmitButton className="btn sm ghost" title="Save status">Set</SubmitButton>
               </form>
             ) : (
               <StatusPill status={a.status} />
@@ -428,7 +429,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
             <Icon n="check" />
             <span className="txt"><b>{r.author_p?.name.split(" ")[0]} → {r.assignee_p?.name.split(" ")[0] ?? "anyone"}</b> · {r.body}</span>
             <span className="faint small nowrap">done {fmtDate(r.done_at)}</span>
-            {canAdd ? <form action={setRequestDone.bind(null, a.id, r.id, false)}><button className="btn sm ghost" title="Reopen">Reopen</button></form> : null}
+            {canAdd ? <form action={setRequestDone.bind(null, a.id, r.id, false)}><SubmitButton className="btn sm ghost" title="Reopen">Reopen</SubmitButton></form> : null}
           </div>
         );
       return (
@@ -442,7 +443,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
           </div>
           <div className="txt">{r.body}</div>
           <div className="foot">
-            {canAdd ? <form action={setRequestDone.bind(null, a.id, r.id, true)}><button className={`btn sm ${r.assignee === me.id ? "primary" : ""}`}><Icon n="check" /> Mark done</button></form> : null}
+            {canAdd ? <form action={setRequestDone.bind(null, a.id, r.id, true)}><SubmitButton className={`btn sm ${r.assignee === me.id ? "primary" : ""}`}><Icon n="check" /> Mark done</SubmitButton></form> : null}
             <span className="faint small">{r.assignee === me.id ? "Assigned to you" : `Waiting on ${r.assignee_p?.name.split(" ")[0] ?? "anyone"}`}</span>
           </div>
         </div>
@@ -456,7 +457,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
             <b>{n.author_p?.name}</b>
             <span className="faint small">{n.author_p ? ROLES[n.author_p.role as Role].label : ""}</span>
             <time>{fmtDate(n.created_at)}</time>
-            {n.kind === "request" ? <span className="faint small">· request</span> : canAdd ? <form action={togglePin.bind(null, a.id, n.id, !n.pinned)}><button className={`link small pinlink ${n.pinned ? "on" : ""}`} title={n.pinned ? "Unpin" : "Pin to the top"}><Icon n="pin" /> {n.pinned ? "Unpin" : "Pin"}</button></form> : null}
+            {n.kind === "request" ? <span className="faint small">· request</span> : canAdd ? <form action={togglePin.bind(null, a.id, n.id, !n.pinned)}><SubmitButton className={`link small pinlink ${n.pinned ? "on" : ""}`} title={n.pinned ? "Unpin" : "Pin to the top"}><Icon n="pin" /> {n.pinned ? "Unpin" : "Pin"}</SubmitButton></form> : null}
           </div>
           {n.kind === "request" ? reqCard(n) : <p style={{ whiteSpace: "pre-wrap" }}>{n.body}</p>}
         </div>
@@ -483,7 +484,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
                 <input type="hidden" name="kind" value="note" />
                 <input type="hidden" name="is_private" value="1" />
                 <div className="textwrap"><textarea name="body" required placeholder="A note just for you: reminders, impressions, things to bring up next call…" /></div>
-                <div className="row"><button className="btn primary sm"><Icon n="lock" /> Save private note</button><span className="faint small">Only you can see this.</span></div>
+                <div className="row"><SubmitButton className="btn primary sm" pendingLabel="Saving…"><Icon n="lock" /> Save private note</SubmitButton><span className="faint small">Only you can see this.</span></div>
               </div>
             </form>
           ) : null}
@@ -492,7 +493,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
               <div key={n.id} className={`tl-item ${n.pinned ? "is-pinned" : ""}`}>
                 <Avatar name={me.name} role={me.role} size="sm" />
                 <div>
-                  <div className="head"><b>You</b><time>{fmtDate(n.created_at)}</time>{n.pinned ? <Pill tone="accent" plain>Pinned</Pill> : null}<form action={togglePin.bind(null, a.id, n.id, !n.pinned)}><button className={`link small pinlink ${n.pinned ? "on" : ""}`}><Icon n="pin" /> {n.pinned ? "Unpin" : "Pin"}</button></form></div>
+                  <div className="head"><b>You</b><time>{fmtDate(n.created_at)}</time>{n.pinned ? <Pill tone="accent" plain>Pinned</Pill> : null}<form action={togglePin.bind(null, a.id, n.id, !n.pinned)}><SubmitButton className={`link small pinlink ${n.pinned ? "on" : ""}`}><Icon n="pin" /> {n.pinned ? "Unpin" : "Pin"}</SubmitButton></form></div>
                   <p style={{ whiteSpace: "pre-wrap" }}>{n.body}</p>
                 </div>
               </div>
@@ -529,7 +530,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
                 </div>
               </div>
               <div className="textwrap"><textarea id="c-text" name="body" required placeholder="Add a note for the team (@name to tag someone), or describe what you need and pick who should do it." /></div>
-              <div className="row"><button className="btn primary sm">Post</button><span className="faint small">Visible to everyone on this account. Type @ and a name (like @Sara Ali) to tag someone; they get a notification.</span></div>
+              <div className="row"><SubmitButton className="btn primary sm" pendingLabel="Posting…">Post</SubmitButton><span className="faint small">Visible to everyone on this account. Type @ and a name (like @Sara Ali) to tag someone; they get a notification.</span></div>
             </div>
           </form>
         ) : null}

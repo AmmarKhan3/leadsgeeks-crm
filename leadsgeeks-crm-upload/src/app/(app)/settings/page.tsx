@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import { SubmitButton } from "@/components/submit-button";
 import { revalidatePath } from "next/cache";
 import { getProfile, createClient, getAuthUser } from "@/lib/supabase/server";
 import { ROLES } from "@/lib/constants";
@@ -100,7 +101,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
               )}
               <div className="field"><label>Role</label><input type="text" value={ROLES[me.role].label} disabled /></div>
               <div className="field"><label htmlFor="p-pw">New password</label><input id="p-pw" type="password" name="password" autoComplete="new-password" placeholder="leave blank to keep" /><span className="hint">At least 10 characters.</span></div>
-              <div className="span2 row" style={{ justifyContent: "flex-end" }}><button className="btn primary sm">Save</button></div>
+              <div className="span2 row" style={{ justifyContent: "flex-end" }}><SubmitButton className="btn primary sm" pendingLabel="Saving…">Save</SubmitButton></div>
             </div>
           </form>
           <div className="card">
@@ -136,7 +137,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
               {NOTIFY_GROUPS.map((g) => (
                 <Switch key={g.key} name={g.key} defaultChecked={prefs[g.key] !== false} label={g.label} hint={g.hint} />
               ))}
-              <div className="row" style={{ justifyContent: "flex-end" }}><button className="btn primary sm">Save</button></div>
+              <div className="row" style={{ justifyContent: "flex-end" }}><SubmitButton className="btn primary sm" pendingLabel="Saving…">Save</SubmitButton></div>
             </div>
           </form>
           <div className="card">
@@ -172,7 +173,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
                 </div>
                 <div className="field"><label htmlFor="s-chan">Channel</label><input type="text" id="s-chan" name="channel" defaultValue={sv.channel ?? "#client-updates"} /></div>
                 <Switch name="enabled" defaultChecked={sv.enabled ?? true} label="Post new accounts to the company channel" hint="Only “new account created”; everything else goes to people privately" />
-                <div className="row" style={{ justifyContent: "flex-end" }}><button className="btn primary sm">Save</button></div>
+                <div className="row" style={{ justifyContent: "flex-end" }}><SubmitButton className="btn primary sm" pendingLabel="Saving…">Save</SubmitButton></div>
               </div>
             </form>
           ) : (

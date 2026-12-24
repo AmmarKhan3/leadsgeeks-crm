@@ -1,4 +1,5 @@
 import { notFound, redirect } from "next/navigation";
+import { SubmitButton } from "@/components/submit-button";
 import Link from "next/link";
 import { getProfile } from "@/lib/supabase/server";
 import { perms } from "@/lib/perms";
@@ -103,7 +104,7 @@ export default async function EditAccountPage({ params }: { params: Promise<{ id
 
         <div className="row" style={{ justifyContent: "flex-end" }}>
           <Link prefetch={false} href={`/accounts/${a.id}`} className="btn">Cancel</Link>
-          <button className="btn primary">Save changes</button>
+          <SubmitButton className="btn primary" pendingLabel="Saving…">Save changes</SubmitButton>
         </div>
       </form>
     </div>

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { SubmitButton } from "@/components/submit-button";
 import { getProfile, createClient } from "@/lib/supabase/server";
 import { perms } from "@/lib/perms";
 import { listAccounts, loadExtras, computeExtras } from "@/lib/data";
@@ -160,7 +161,7 @@ export default async function DashboardPage() {
                       <td className="r nowrap">
                         <span className="row" style={{ justifyContent: "flex-end", gap: 6 }}>
                           <form action={decideApproval.bind(null, a.id, true, "")}>
-                            <button className="btn primary sm"><Icon n="check" /> Approve</button>
+                            <SubmitButton className="btn primary sm"><Icon n="check" /> Approve</SubmitButton>
                           </form>
                           <Confirm label="Reject" prompt="Reason for rejecting (the creator sees this)" action={decideApproval.bind(null, a.id, false)} className="btn sm ghost danger" />
                         </span>

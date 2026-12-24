@@ -1,4 +1,5 @@
 "use client";
+import { SubmitButton } from "@/components/submit-button";
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "./icons";
@@ -38,9 +39,9 @@ export function ModalForm({ title, onClose, action, submitLabel, busy, children,
           <button type="button" className="btn" onClick={onClose}>
             Cancel
           </button>
-          <button className="btn primary" disabled={busy}>
+          <SubmitButton className="btn primary" disabled={busy} pendingLabel="Saving…">
             {busy ? "Saving…" : submitLabel}
-          </button>
+          </SubmitButton>
         </div>
       </form>
     </Modal>
