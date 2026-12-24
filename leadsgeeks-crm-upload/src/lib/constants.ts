@@ -43,7 +43,7 @@ export const INDUSTRY_GROUPS = [
 export const INDUSTRIES = INDUSTRY_GROUPS.flatMap((g) => g.items);
 
 // state/province lists live with the rest of the address rules
-export { US_STATES, CA_PROVINCES } from "./address";
+export { US_STATES, CA_PROVINCES } from "./address.ts";
 
 export const SERVICES = [
   "Local SEO", "GBP", "AI Search (GEO)", "LSA", "Google Ads", "Meta Ads", "Website", "GHL Automation", "n8n Automation", "AI Chat bot",

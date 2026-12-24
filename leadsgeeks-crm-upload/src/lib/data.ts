@@ -12,6 +12,10 @@ export type AccountRow = {
   city: string | null;
   state: string | null;
   country: "US" | "CA";
+  /** for searching the list in the browser; the same rows, so nobody sees more than before */
+  phone: string | null;
+  email: string | null;
+  zip: string | null;
   approval: "approved" | "pending" | "rejected";
   approval_requested_by: string | null;
   approval_requested_at: string | null;
@@ -28,7 +32,7 @@ export type AccountRow = {
   backend: { user_id: string; specialty: string; profile: { name: string } | null }[];
 };
 
-const ACCOUNT_LIST_COLS = `id, business, industry, status, city, state, country, approval, approval_requested_by, approval_requested_at, created_at, cs_id, lead_id, sales_id, services, platform, client_since,
+const ACCOUNT_LIST_COLS = `id, business, industry, status, city, state, country, phone, email, zip, approval, approval_requested_by, approval_requested_at, created_at, cs_id, lead_id, sales_id, services, platform, client_since,
   cs:profiles!accounts_cs_id_fkey(name), lead:profiles!accounts_lead_id_fkey(name), requester:profiles!accounts_approval_requested_by_fkey(name),
   backend:account_backend(user_id, specialty, profile:profiles(name))`;
 

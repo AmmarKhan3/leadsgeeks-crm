@@ -7,7 +7,7 @@ import { signOut } from "@/app/login/actions";
 import { NavLink } from "@/components/nav-link";
 import { MoneyToggle } from "@/components/money";
 import { AppShell } from "@/components/shell";
-import { mfaState } from "@/lib/mfa";
+import { appGate } from "@/lib/mfa";
 import { loginName } from "@/lib/usernames";
 
 async function markAllRead() {
@@ -20,11 +20,11 @@ async function markAllRead() {
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   // second line of defence behind the proxy: nothing renders until two-step verification has passed
-  const [mfa, profile] = await Promise.all([mfaState(), getProfile()]);
-  if (mfa.state === "signed-out") redirect("/login");
-  if (mfa.state === "inactive") redirect("/deactivated");
-  if (mfa.state === "setup") redirect("/mfa/setup");
-  if (mfa.state === "verify") redirect("/mfa");
+  const [gate, profile] = await Promise.all([appGate(), getProfile()]);
+  if (gate === "signed-out") redirect("/login");
+  if (gate === "inactive") redirect("/deactivated");
+  if (gate === "setup") redirect("/mfa/setup");
+  if (gate === "verify") redirect("/mfa");
   const me = profile;
   if (!me) redirect("/deactivated");
   const p = perms(me.role);

@@ -46,14 +46,20 @@ export function regionName(code: string | null | undefined): string {
  * Extra account-search conditions (PostgREST filter syntax) for a search text: a state/province code or part
  * of its name ("ON", "ontar", "Alberta") finds accounts there, and a country name finds that country's accounts.
  */
-export function regionSearch(q: string): string[] {
+/** States/provinces and countries a search text names (by code, or 3+ letters of the name). */
+export function regionMatch(q: string): { codes: string[]; countries: string[] } {
   const v = q.trim().toLowerCase();
-  if (!v) return [];
+  if (!v) return { codes: [], countries: [] };
   const all = [...US_STATES, ...CA_PROVINCES];
   const codes = all.filter(([k, n]) => k.toLowerCase() === v || (v.length >= 3 && n.toLowerCase().includes(v))).map(([k]) => k);
-  const out = codes.length ? [`state.in.(${codes.join(",")})`] : [];
-  for (const [c, n] of COUNTRIES) if (v.length >= 3 && (n.toLowerCase().startsWith(v) || (c === "US" && ["usa", "united states"].includes(v)))) out.push(`country.eq.${c}`);
-  return out;
+  const countries: string[] = [];
+  for (const [c, n] of COUNTRIES) if (v.length >= 3 && (n.toLowerCase().startsWith(v) || (c === "US" && ["usa", "united states"].includes(v)))) countries.push(c);
+  return { codes, countries };
+}
+
+export function regionSearch(q: string): string[] {
+  const { codes, countries } = regionMatch(q);
+  return [...(codes.length ? [`state.in.(${codes.join(",")})`] : []), ...countries.map((c) => `country.eq.${c}`)];
 }
 
 /** Country of a state/province code, or null when it is neither. */

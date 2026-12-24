@@ -1,14 +1,16 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { useRouter, useSearchParams, usePathname } from "next/navigation";
+import { useSearchParams, usePathname } from "next/navigation";
 import { Icon } from "@/components/icons";
 
 export type FilterDef = { key: string; label: string; options?: [string, string, number?][]; groups?: { label: string; options: [string, string, number?][] }[]; searchable?: boolean };
 
-/** Pill-style filter dropdowns + search, from the prototype's accounts list. State lives in the URL. */
+/**
+ * Pill-style filter dropdowns + search, from the prototype's accounts list. State lives in the URL, changed with
+ * history.replaceState: the list is filtered in the browser (accounts-browser.tsx), so nothing is fetched again.
+ */
 export function FilterBar({ defs, placeholder }: { defs: FilterDef[]; placeholder: string }) {
   const sp = useSearchParams();
-  const router = useRouter();
   const path = usePathname();
   const [open, setOpen] = useState<string | null>(null);
   const [fs, setFs] = useState("");
@@ -28,9 +30,12 @@ export function FilterBar({ defs, placeholder }: { defs: FilterDef[]; placeholde
     const p = new URLSearchParams(sp.toString());
     if (v) p.set(key, v);
     else p.delete(key);
-    router.replace(`${path}?${p.toString()}`);
-    setOpen(null);
-    setFs("");
+    const qs = p.toString();
+    window.history.replaceState(null, "", qs ? `${path}?${qs}` : path);
+    if (key !== "q") {
+      setOpen(null);
+      setFs("");
+    }
   };
   const allOpts = (d: FilterDef) => (d.groups ? d.groups.flatMap((g) => g.options) : d.options ?? []);
   const labelFor = (d: FilterDef, v: string) => allOpts(d).find((o) => o[0] === v)?.[1] ?? v;
@@ -59,7 +64,16 @@ export function FilterBar({ defs, placeholder }: { defs: FilterDef[]; placeholde
           }}
         >
           <Icon n="search" />
-          <input type="search" placeholder={placeholder} value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search accounts" />
+          <input
+            type="search"
+            placeholder={placeholder}
+            value={q}
+            onChange={(e) => {
+              setQ(e.target.value);
+              setParam("q", e.target.value.trim());
+            }}
+            aria-label="Search accounts"
+          />
         </form>
         <div className="fgroup">
           {defs.map((d) => {
@@ -98,7 +112,14 @@ export function FilterBar({ defs, placeholder }: { defs: FilterDef[]; placeholde
           })}
         </div>
         {sp.get("q") || active.length ? (
-          <button className="link small" onClick={() => router.replace(path)} type="button">
+          <button
+            className="link small"
+            onClick={() => {
+              setQ("");
+              window.history.replaceState(null, "", path);
+            }}
+            type="button"
+          >
             Clear all
           </button>
         ) : null}

@@ -17,6 +17,9 @@ const nextConfig: NextConfig = {
     // the client import spreadsheet is sent to a server action (report PDFs go straight to storage instead).
     // Vercel itself caps a request at about 4.5 MB.
     serverActions: { bodySizeLimit: "25mb" },
+    // Going back to a page seen in the last 30 seconds shows it at once from the browser's memory. Every save
+    // calls revalidatePath, which clears that memory for the person who saved; signing out clears it all.
+    staleTimes: { dynamic: 30 },
   },
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];

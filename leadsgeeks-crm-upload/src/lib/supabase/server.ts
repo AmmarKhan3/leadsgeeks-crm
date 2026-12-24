@@ -31,9 +31,26 @@ export type Profile = {
   department: string | null;
 };
 
+/** What a verified access token says about the signed-in person. */
+export type AuthClaims = { sub: string; email?: string; aal?: "aal1" | "aal2"; session_id?: string };
+
 /**
- * The signed-in auth user, checked with Supabase once per request (the layout, the page and getProfile all
- * need it). For page renders only: a server action that changes the session reads it fresh.
+ * The signed-in person, from the access token's signature (checked locally against the project's ES256 key, which
+ * supabase-js fetches once and caches), so a page render does not wait on Supabase. Cached per request.
+ * The database still decides what they may read: every policy checks an active profile and two-step pass itself.
+ * Expired tokens are refreshed by the proxy before the page renders.
+ */
+export const getAuthClaims = cache(async (): Promise<AuthClaims | null> => {
+  const supabase = await createClient();
+  const { data, error } = await supabase.auth.getClaims();
+  const c = data?.claims as AuthClaims | undefined;
+  return !error && c?.sub ? c : null;
+});
+
+/**
+ * The signed-in auth user, read fresh from Supabase (with their authenticators). Once per request. For the
+ * two-step pages and the few renders that need the authenticator list; a server action that changes the
+ * session reads it itself.
  */
 export const getAuthUser = cache(async () => {
   const supabase = await createClient();
@@ -45,10 +62,10 @@ export const getAuthUser = cache(async () => {
 
 /** Signed-in user's profile, or null (also null when deactivated). Cached per request. */
 export const getProfile = cache(async (): Promise<Profile | null> => {
-  const user = await getAuthUser();
-  if (!user) return null;
+  const claims = await getAuthClaims();
+  if (!claims) return null;
   const supabase = await createClient();
-  const { data } = await supabase.from("profiles").select("id, name, email, role, active, username, department").eq("id", user.id).maybeSingle();
+  const { data } = await supabase.from("profiles").select("id, name, email, role, active, username, department").eq("id", claims.sub).maybeSingle();
   const me = (data as Profile | null) ?? null;
   return me?.active ? me : null;
 });

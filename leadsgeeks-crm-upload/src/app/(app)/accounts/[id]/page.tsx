@@ -1,4 +1,7 @@
 import Link from "next/link";
+import { Suspense } from "react";
+import { LinkPending } from "@/components/link-pending";
+import { TabSkeleton } from "./skeletons";
 import { SubmitButton } from "@/components/submit-button";
 import { isHttpUrl } from "@/lib/urls";
 import { countryName, regionName } from "@/lib/address";
@@ -32,38 +35,34 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
   const p = perms(me.role);
   const tab: Tab = sp.tab ?? "overview";
   const supabase = await createClient();
-  // the account and everything below load together; row-level security returns nothing for an account this person cannot see
-  const [a, savedChecks, logins, { data: reports }, { count: openReqCount }, { count: noteCount }, { count: changeCount }, team] = await Promise.all([
+  const lm = lastMonth();
+  // The header and the tab badges load first (the badges in one database call, under the person's own row-level
+  // security); each tab then loads only its own data, inside a Suspense boundary so the page shows at once.
+  const [a, counts, team] = await Promise.all([
     getAccount(id),
-    getChecklist(id),
-    getLoginIndex(id),
-    supabase.from("reports").select("id, month, file_path, file_name, uploaded_at, uploader:profiles(name)").eq("account_id", id).order("month", { ascending: false }),
-    supabase.from("notes").select("id", { count: "exact", head: true }).eq("account_id", id).eq("kind", "request").eq("status", "open").eq("is_private", false),
-    supabase.from("notes").select("id", { count: "exact", head: true }).eq("account_id", id),
-    supabase.from("change_log").select("id", { count: "exact", head: true }).eq("account_id", id),
-    p.reassign || tab === "notes" ? listTeam() : Promise.resolve([]),
+    supabase.rpc("account_tab_counts", { p_account: id, p_last_month: `${lm}-01` }).single(),
+    p.reassign ? listTeam() : Promise.resolve([]),
   ]);
   if (!a) notFound();
   const canLogins = canOpenLogins(me, a);
   const live = a.approval === "approved";
-  const lm = lastMonth();
+  type Counts = { statuses: Record<string, CheckStatus>; reports: number; has_last_month_report: boolean; open_requests: number; notes: number; changes: number };
+  const c = (counts.data as Counts | null) ?? { statuses: {}, reports: 0, has_last_month_report: false, open_requests: 0, notes: 0, changes: 0 };
   // items added to the app after this account was created have no row yet: needed -> pending, otherwise not needed
   const neededKeys = new Set(neededItems(a.services, a.platform).map((i) => i.key));
-  const checks = CHECKLIST_ITEMS.map(
-    (it) => savedChecks.find((c) => c.item_key === it.key) ?? { item_key: it.key, status: (neededKeys.has(it.key) ? "pending" : "none") as CheckStatus, note: "", external_link: "", updated_at: "", updated_by: null, updater: null },
-  );
-  const rel = checks.filter((c) => c.status !== "none");
-  const have = rel.filter((c) => c.status === "have").length;
-  const requested = rel.filter((c) => c.status === "requested").length;
-  const missingReport = live && ["Active", "Past due"].includes(a.status) && a.client_since.slice(0, 7) < lm && !(reports ?? []).some((r) => r.month.startsWith(lm));
+  const statusOf = (key: string): CheckStatus => c.statuses[key] ?? (neededKeys.has(key) ? "pending" : "none");
+  const rel = CHECKLIST_ITEMS.filter((it) => statusOf(it.key) !== "none");
+  const have = rel.filter((it) => statusOf(it.key) === "have").length;
+  const requested = rel.filter((it) => statusOf(it.key) === "requested").length;
+  const missingReport = live && ["Active", "Past due"].includes(a.status) && a.client_since.slice(0, 7) < lm && !c.has_last_month_report;
 
   const tabs: [Tab, string, React.ReactNode][] = [
     ["overview", "Overview", null],
     ["checklist", "Access checklist", <span key="c" className={`badge ${requested ? "warn" : ""}`}>{have}/{rel.length}</span>],
-    ["reports", "Reports", missingReport ? <span key="r" className="badge warn">overdue</span> : <span key="r" className="badge">{reports?.length ?? 0}</span>],
+    ["reports", "Reports", missingReport ? <span key="r" className="badge warn">overdue</span> : <span key="r" className="badge">{c.reports}</span>],
     ["billing", "Billing", p.billing ? null : <Icon key="b" n="lock" />],
-    ["notes", "Notes & requests", openReqCount ? <span key="n" className="badge warn">{openReqCount} open</span> : <span key="n" className="badge">{noteCount ?? 0}</span>],
-    ["changes", "Change log", <span key="g" className="badge">{changeCount ?? 0}</span>],
+    ["notes", "Notes & requests", c.open_requests ? <span key="n" className="badge warn">{c.open_requests} open</span> : <span key="n" className="badge">{c.notes}</span>],
+    ["changes", "Change log", <span key="g" className="badge">{c.changes}</span>],
   ];
 
   return (
@@ -142,22 +141,45 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
       <div className="tabs">
         {tabs.map(([k, l, extra]) => (
           <Link prefetch={false} key={k} href={`/accounts/${a.id}?tab=${k}`} className={`${tab === k ? "active" : ""} ${k === "billing" && !p.billing ? "locked" : ""}`}>
-            {l}
-            {extra}
+            <LinkPending>
+              {l}
+              {extra}
+            </LinkPending>
           </Link>
         ))}
       </div>
 
-      {tab === "overview" ? <Overview a={a} /> : null}
-      {tab === "checklist" ? <Checklist accountId={a.id} rows={checks} logins={logins} canEdit={p.editChecklist} canLogins={canLogins} website={a.website} /> : null}
-      {tab === "reports" ? <Reports a={a} reports={reports ?? []} missing={missingReport} canUpload={p.upload && (me.role === "admin" || a.backend.some((b) => b.user_id === me.id))} live={live} /> : null}
-      {tab === "billing" ? (p.billing ? <Billing a={a} meName={me.name} /> : <div className="card"><Empty icon="lock" title="Billing is visible to Customer Success and Admins only" text={`Signed in as ${me.name} (${ROLES[me.role].label}). Ask the CS owner${a.cs?.name ? `, ${a.cs.name},` : ""} if you need billing details.`} /></div>) : null}
-      {tab === "notes" ? <Notes a={a} me={me} canAdd={p.addNote} filter={sp.f ?? "all"} view={sp.view ?? "team"} team={team} /> : null}
-      {tab === "changes" ? <Changes a={a} canLogins={canLogins} area={sp.area ?? "all"} /> : null}
+      {/* keyed by tab: switching tabs shows that tab's outline at once while its data loads */}
+      <Suspense key={tab} fallback={<TabSkeleton tab={tab} />}>
+        {tab === "overview" ? <Overview a={a} /> : null}
+        {tab === "checklist" ? <ChecklistTab a={a} /> : null}
+        {tab === "reports" ? <ReportsTab a={a} /> : null}
+        {tab === "billing" ? (p.billing ? <Billing a={a} meName={me.name} /> : <div className="card"><Empty icon="lock" title="Billing is visible to Customer Success and Admins only" text={`Signed in as ${me.name} (${ROLES[me.role].label}). Ask the CS owner${a.cs?.name ? `, ${a.cs.name},` : ""} if you need billing details.`} /></div>) : null}
+        {tab === "notes" ? <NotesTab a={a} /> : null}
+        {tab === "changes" ? <Changes a={a} canLogins={canLogins} area={sp.area ?? "all"} /> : null}
+      </Suspense>
     </>
   );
 
   // ------------------------------------------------------------ tabs
+  async function ChecklistTab({ a }: { a: Account }) {
+    const [savedChecks, logins] = await Promise.all([getChecklist(a.id), getLoginIndex(a.id)]);
+    const checks = CHECKLIST_ITEMS.map(
+      (it) => savedChecks.find((x) => x.item_key === it.key) ?? { item_key: it.key, status: (neededKeys.has(it.key) ? "pending" : "none") as CheckStatus, note: "", external_link: "", updated_at: "", updated_by: null, updater: null },
+    );
+    return <Checklist accountId={a.id} rows={checks} logins={logins} canEdit={p.editChecklist} canLogins={canLogins} website={a.website} />;
+  }
+
+  async function ReportsTab({ a }: { a: Account }) {
+    const { data: reports } = await supabase.from("reports").select("id, month, file_path, file_name, uploaded_at, uploader:profiles(name)").eq("account_id", a.id).order("month", { ascending: false });
+    return <Reports a={a} reports={reports ?? []} missing={missingReport} canUpload={p.upload && (me.role === "admin" || a.backend.some((b) => b.user_id === me.id))} live={live} />;
+  }
+
+  async function NotesTab({ a }: { a: Account }) {
+    const people = p.reassign ? team : await listTeam();
+    return <Notes a={a} me={me} canAdd={p.addNote} filter={sp.f ?? "all"} view={sp.view ?? "team"} team={people} />;
+  }
+
   function StatusSelect({ status }: { status: string }) {
     return (
       <select name="status" defaultValue={status} style={{ width: "auto", padding: "4px 28px 4px 10px", fontSize: 12.5, fontWeight: 600, borderRadius: 999 }}>

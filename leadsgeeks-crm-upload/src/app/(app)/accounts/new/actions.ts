@@ -1,5 +1,6 @@
 "use server";
 import { redirect } from "next/navigation";
+import { revalidatePath } from "next/cache";
 import { randomUUID } from "node:crypto";
 import { createClient } from "@/lib/supabase/server";
 import { assignmentNotes, notify, requireMember, type Notification } from "@/lib/session";
@@ -81,5 +82,7 @@ export async function createAccount(formData: FormData) {
   await notify([...toNotify, ...assigned]);
   await postCompanyChannel(`:new: ${me.name} created *${slackEscape(business)}*${approved ? "" : " (waiting for admin approval)"}`, a.id);
 
+  // the lists, dashboard and sidebar count the browser kept for a moment must show the new account
+  revalidatePath("/", "layout");
   redirect(`/accounts/${a.id}`);
 }

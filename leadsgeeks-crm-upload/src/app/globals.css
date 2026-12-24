@@ -240,4 +240,127 @@
   .nowrap {
     white-space: nowrap;
   }
+  /* loading outlines: grey blocks in the shape of the page that is on its way (components/skeleton.tsx) */
+  .sk {
+    display: block;
+    border-radius: 6px;
+    background: linear-gradient(90deg, var(--surface-2) 0%, #ebe8e4 50%, var(--surface-2) 100%);
+    background-size: 200% 100%;
+    animation: sk-shine 1.2s ease-in-out infinite;
+  }
+  .sk.round {
+    border-radius: 999px;
+  }
+  @keyframes sk-shine {
+    from {
+      background-position: 100% 0;
+    }
+    to {
+      background-position: -100% 0;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .sk {
+      animation: none;
+    }
+  }
+  /* a clicked menu item or tab looks chosen at once, while its page loads (components/link-pending.tsx) */
+  .lk {
+    display: contents;
+  }
+  .nav a:has(> .lk.pending) {
+    background: rgba(255, 95, 31, 0.16);
+    color: #fff;
+    box-shadow: inset 2px 0 0 var(--accent);
+  }
+  .nav:has(.lk.pending) a.active:not(:has(> .lk.pending)) {
+    background: none;
+    box-shadow: none;
+  }
+  .tabs a:has(> .lk.pending) {
+    color: var(--fg);
+    border-bottom-color: var(--accent);
+  }
+  .tabs:has(.lk.pending) a.active:not(:has(> .lk.pending)) {
+    border-bottom-color: transparent;
+    color: var(--fg-2);
+  }
+  /* quick finder in the top bar (components/finder.tsx) */
+  .finder .finder-kbd {
+    position: absolute;
+    right: 8px;
+    top: 50%;
+    transform: translateY(-50%);
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--fg-3);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 1px 5px;
+    background: var(--surface);
+    pointer-events: none;
+  }
+  .finder input {
+    padding-right: 56px;
+  }
+  .finder input::-webkit-search-cancel-button {
+    display: none;
+  }
+  .finder-menu {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    right: 0;
+    min-width: 320px;
+    z-index: 60;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    box-shadow: 0 12px 32px rgba(19, 19, 19, 0.14);
+    padding: 6px;
+    max-height: 70vh;
+    overflow: auto;
+  }
+  .finder-item {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    width: 100%;
+    text-align: left;
+    background: none;
+    border: 0;
+    border-radius: 6px;
+    padding: 8px 10px;
+    cursor: pointer;
+    color: var(--fg);
+  }
+  .finder-item svg {
+    position: static;
+    transform: none;
+    flex: none;
+  }
+  .finder-item b {
+    display: block;
+    font-weight: 600;
+  }
+  .finder-item .sub {
+    display: block;
+    font-size: 12px;
+    color: var(--fg-3);
+  }
+  .finder-item.sel {
+    background: var(--surface-2);
+  }
+  .finder-item.all {
+    border-top: 1px solid var(--line);
+    border-radius: 0 0 6px 6px;
+    margin-top: 4px;
+    color: var(--accent-deep);
+    font-weight: 600;
+  }
+  .finder-note {
+    padding: 10px;
+    color: var(--fg-3);
+    font-size: 13px;
+  }
 }

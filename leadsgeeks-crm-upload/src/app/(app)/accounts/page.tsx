@@ -2,26 +2,22 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { getProfile } from "@/lib/supabase/server";
 import { perms } from "@/lib/perms";
-import { listAccounts, loadExtras, computeExtras, listTeam, type AccountFilters } from "@/lib/data";
+import { listAccounts, loadExtras, computeExtras, listTeam } from "@/lib/data";
 import { STATUSES, SERVICES, INDUSTRY_GROUPS, ROLES } from "@/lib/constants";
-import { PageHead } from "@/components/ui";
 import { COUNTRIES, regionsOf } from "@/lib/address";
 import { Icon } from "@/components/icons";
 import { PageTitle } from "@/components/page-title";
-import { AccountsTable } from "@/components/accounts-table";
-import { FilterBar, type FilterDef } from "./filter-bar";
+import type { FilterDef } from "./filter-bar";
+import { AccountsBrowser } from "./accounts-browser";
 
 export const metadata = { title: "Accounts" };
 
-export default async function AccountsPage({ searchParams }: { searchParams: Promise<AccountFilters> }) {
-  const sp = await searchParams;
+export default async function AccountsPage() {
   const me = (await getProfile())!;
   const p = perms(me.role);
-  // all independent, so they run at once; with no filter set the full list is the shown list
-  const filtered = (["q", "status", "service", "industry", "state", "owner"] as const).some((k) => sp[k]);
-  const allP = listAccounts();
-  const [all, list, extrasData, team] = await Promise.all([allP, filtered ? listAccounts(sp) : allP, loadExtras(p.billing), p.seesAll ? listTeam() : Promise.resolve([])]);
-  const extras = computeExtras(list, extrasData);
+  // every account this person may see, once; the filters and search then run in the browser (accounts-browser.tsx)
+  const [all, extrasData, team] = await Promise.all([listAccounts(), loadExtras(p.billing), p.seesAll ? listTeam() : Promise.resolve([])]);
+  const extras = computeExtras(all, extrasData);
 
   const count = (f: (a: (typeof all)[number]) => boolean) => all.filter(f).length;
   const defs: FilterDef[] = [
@@ -39,19 +35,15 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
   return (
     <>
       <PageTitle title="Accounts" />
-      <PageHead title={title} sub={`${list.length} of ${all.length} accounts${p.seesAll ? "" : " assigned to you"}`}>
-        {p.create ? (
-          <Link href="/accounts/new" className="btn primary">
-            <Icon n="plus" /> New account
-          </Link>
-        ) : null}
-      </PageHead>
-      <div className="card">
-        <Suspense>
-          <FilterBar defs={defs} placeholder="Search business, city, province or state, ZIP, phone…" />
-        </Suspense>
-        <AccountsTable rows={list} extras={extras} showMoney={p.billing} emptyTitle={all.length ? "No matches" : "No accounts assigned yet"} emptyText={all.length ? "Try clearing a filter." : "When an admin or team lead assigns you to an account it will show up here."} />
-      </div>
+      <Suspense>
+        <AccountsBrowser rows={all} extras={[...extras]} defs={defs} title={title} mine={!p.seesAll} showMoney={p.billing} emptyText="When an admin or team lead assigns you to an account it will show up here.">
+          {p.create ? (
+            <Link href="/accounts/new" className="btn primary">
+              <Icon n="plus" /> New account
+            </Link>
+          ) : null}
+        </AccountsBrowser>
+      </Suspense>
     </>
   );
 }

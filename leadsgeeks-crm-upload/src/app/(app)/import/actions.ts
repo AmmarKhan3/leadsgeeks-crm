@@ -1,5 +1,6 @@
 "use server";
 import * as XLSX from "xlsx";
+import { revalidatePath } from "next/cache";
 import { randomUUID } from "node:crypto";
 import { cleanUrl } from "@/lib/urls";
 import { createClient, getProfile } from "@/lib/supabase/server";
@@ -113,5 +114,7 @@ export async function importClients(_prev: ImportResult | null, formData: FormDa
       result.errors.push({ row: rowNo, business, reason: (e as Error).message });
     }
   }
+  // the lists and dashboard the browser kept for a moment must show the imported accounts
+  if (result.created.length) revalidatePath("/", "layout");
   return result;
 }

@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { Icon } from "./icons";
 import { Avatar } from "./ui";
 import { TopbarTitle } from "./page-title";
+import { Finder } from "./finder";
 import { fmtDateTime } from "@/lib/format";
 
 type Notif = { id: number; type: string; text: string; account_id: string | null; read: boolean; at: string };
@@ -50,10 +51,7 @@ export function AppShell({ nav, me, roleLabel, signOut, search, topbarExtra, not
           </button>
           <TopbarTitle />
           <div className="spacer" />
-          <form className="search" action="/accounts" role="search">
-            <Icon n="search" />
-            <input type="search" name="q" placeholder={search.placeholder} aria-label="Search accounts" />
-          </form>
+          <Finder placeholder={search.placeholder} />
           {topbarExtra}
           <Bell notifications={notifications} unread={unread} markAllRead={markAllRead} />
         </header>

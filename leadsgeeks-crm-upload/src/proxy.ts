@@ -20,9 +20,11 @@ export async function proxy(request: NextRequest) {
     },
   });
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  // The access token's signature is checked locally (ES256, the key is fetched once and cached), and an expired
+  // token is refreshed here. The common case, a session that passed the authenticator (aal2), needs nothing else.
+  const { data: cl } = await supabase.auth.getClaims();
+  const claims = cl?.claims as { sub?: string; aal?: string } | undefined;
+  const signedIn = !!claims?.sub;
 
   const path = request.nextUrl.pathname;
   // scheduled jobs check their own secret (CRON_SECRET) and have no signed-in user
@@ -37,23 +39,23 @@ export async function proxy(request: NextRequest) {
     response.cookies.getAll().forEach((c) => r.cookies.set(c));
     return r;
   };
-  if (!user) {
-    if (isPublic) return response;
-    return go("/login", path.startsWith("/mfa") || path === "/deactivated" ? undefined : path);
-  }
+  const toLogin = () => (isPublic ? response : go("/login", path.startsWith("/mfa") || path === "/deactivated" ? undefined : path));
+  if (!signedIn) return toLogin();
   if (path === "/login") return go("/dashboard");
   if (isPublic || path.startsWith("/mfa") || path === "/deactivated") return response;
+  if (claims.aal === "aal2") return response;
 
-  // two-step verification gate (a deactivated person never passes mfa_ok(), so tell them instead of looping on /mfa)
+  // Not aal2 (an emailed or backup code, a trusted browser, or not passed yet): the earlier, fuller check.
+  // A deactivated person never passes mfa_ok(), so tell them instead of looping on /mfa.
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return toLogin();
   const hasFactor = (user.factors ?? []).some((f) => f.factor_type === "totp" && f.status === "verified");
   let passed = false;
   if (hasFactor) {
-    const { data: aal } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
-    passed = aal?.currentLevel === "aal2";
-    if (!passed) {
-      const { data: ok } = await supabase.rpc("mfa_ok");
-      passed = ok === true;
-    }
+    const { data: ok } = await supabase.rpc("mfa_ok");
+    passed = ok === true;
   }
   if (!passed) {
     const { data: active } = await supabase.rpc("my_active");

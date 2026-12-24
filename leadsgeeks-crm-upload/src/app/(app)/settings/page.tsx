@@ -48,6 +48,7 @@ async function saveSlack(formData: FormData) {
   if (!me || me.role !== "admin") redirect("/settings");
   const supabase = await createClient();
   await supabase.from("app_settings").upsert({ key: "slack", value: { channel: String(formData.get("channel") ?? ""), enabled: formData.get("enabled") === "1" }, updated_by: me.id, updated_at: new Date().toISOString() });
+  revalidatePath("/", "layout");
   redirect("/settings?msg=saved");
 }
 
@@ -60,6 +61,7 @@ async function saveNotifications(formData: FormData) {
   const supabase = await createClient();
   const { error } = await supabase.from("profiles").update({ notify_prefs: prefs }).eq("id", me.id);
   if (error) redirect("/settings?error=failed");
+  revalidatePath("/", "layout");
   redirect("/settings?msg=saved");
 }
 

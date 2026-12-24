@@ -2,7 +2,7 @@ import "server-only";
 import { createHmac, randomInt, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
 import type { SupabaseClient, User } from "@supabase/supabase-js";
-import { createClient, getAuthUser } from "@/lib/supabase/server";
+import { createClient, getAuthClaims, getAuthUser } from "@/lib/supabase/server";
 import { cache } from "react";
 import { clearInviteFlag } from "@/lib/invite-flag";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -50,8 +50,11 @@ export async function sessionPassed(supabase?: SupabaseClient): Promise<boolean>
 
 export type MfaState = { user: User | null; state: "signed-out" | "inactive" | "setup" | "verify" | "ok" };
 
-/** Where the signed-in user stands: deactivated, no factor yet → setup, factor but not passed → verify. */
-/** Cached per request (the layout and the page may both ask); the two database checks run together. */
+/**
+ * Where the signed-in user stands: deactivated, no factor yet → setup, factor but not passed → verify.
+ * Reads the user fresh from Supabase (the two-step pages, /deactivated and /reset-password use this).
+ * Cached per request; the two database checks run together.
+ */
 export const mfaState = cache(async (): Promise<MfaState> => {
   const user = await getAuthUser();
   if (!user) return { user: null, state: "signed-out" };
@@ -62,6 +65,22 @@ export const mfaState = cache(async (): Promise<MfaState> => {
   if (active === false) return { user, state: "inactive" };
   if (!hasFactor) return { user, state: "setup" };
   return { user, state: passed ? "ok" : "verify" };
+});
+
+/**
+ * The same answer as mfaState() for the app's page renders, without waiting on Supabase Auth in the usual case:
+ * the token's signature names the person, and the database says whether they are active and passed two-step
+ * verification (my_active() and mfa_ok(), the checks every policy makes). Only someone who has not passed
+ * is looked up fresh, to tell "set up" from "verify". Cached per request.
+ */
+export const appGate = cache(async (): Promise<MfaState["state"]> => {
+  const claims = await getAuthClaims();
+  if (!claims) return "signed-out";
+  const supabase = await createClient();
+  const [{ data: active }, passed] = await Promise.all([supabase.rpc("my_active"), sessionPassed(supabase)]);
+  if (active === false) return "inactive";
+  if (passed) return "ok";
+  return (await mfaState()).state;
 });
 
 /** Record that this session passed by email code, backup code or trusted browser. */

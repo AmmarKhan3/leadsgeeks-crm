@@ -1,4 +1,7 @@
 import Link from "next/link";
+import { cache, Suspense } from "react";
+import type { Profile } from "@/lib/supabase/server";
+import { Sk, SkCard, SkStats, SkTable } from "@/components/skeleton";
 import { SubmitButton } from "@/components/submit-button";
 import { getProfile, createClient } from "@/lib/supabase/server";
 import { perms } from "@/lib/perms";
@@ -15,26 +18,39 @@ import { Confirm } from "@/app/(app)/accounts/[id]/widgets";
 
 export const metadata = { title: "Dashboard" };
 
+type Named = { name: string; role?: string } | null;
+
 const MONTHS_LONG = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
-export default async function DashboardPage() {
-  const me = (await getProfile())!;
+// The top numbers need the account list and the requests for me; the rest of the page also needs the requested
+// checklist items and the latest notes. Both loads start at once and are shared (cached per request), so the header
+// shows straight away, the numbers right after, and the other cards stream in as soon as their data is there.
+const loadCore = cache(async (me: Profile) => {
   const p = perms(me.role);
   const supabase = await createClient();
-  const lm = lastMonth();
-  const tm = thisMonth();
-
-  // every query here is independent: they all run at once
-  const [accounts, extrasData, { data: requested }, { data: requests }, { data: notes }] = await Promise.all([
+  const [accounts, extrasData, { data: requests }] = await Promise.all([
     listAccounts(),
     loadExtras(p.billing),
-    supabase.from("checklist_items").select("account_id, item_key").eq("status", "requested"),
     supabase.from("notes").select("id, account_id, body, due_on, created_at, author:profiles!notes_author_fkey(name), account:accounts(business)").eq("kind", "request").eq("status", "open").eq("assignee", me.id).order("due_on", { ascending: true, nullsFirst: false }),
+  ]);
+  return { accounts, extrasData, requests };
+});
+const loadSide = cache(async () => {
+  const supabase = await createClient();
+  const [{ data: requested }, { data: notes }] = await Promise.all([
+    supabase.from("checklist_items").select("account_id, item_key").eq("status", "requested"),
     supabase.from("notes").select("id, account_id, body, kind, status, created_at, author:profiles!notes_author_fkey(name, role), account:accounts(business)").eq("is_private", false).order("created_at", { ascending: false }).limit(4),
   ]);
+  return { requested, notes };
+});
+
+const derive = cache(async (me: Profile) => {
+  const p = perms(me.role);
+  const lm = lastMonth();
+  const tm = thisMonth();
+  const { accounts, extrasData, requests } = await loadCore(me);
   const live = accounts.filter((a) => a.approval === "approved");
   const extras = computeExtras(accounts, extrasData);
-  type Named = { name: string; role?: string } | null;
   const nm = (x: unknown) => (x as Named)?.name ?? "someone";
 
   const active = live.filter((a) => a.status === "Active").length;
@@ -49,8 +65,66 @@ export default async function DashboardPage() {
   const noBackend = p.reassign ? accounts.filter((a) => !a.backend.length && a.approval !== "rejected" && (p.manageUsers || a.lead_id === me.id)) : [];
   const forMe = requests ?? [];
   const forMeLate = forMe.filter((r) => r.due_on && daysUntil(r.due_on) < 0);
-  const reqItems = (requested ?? []).reduce<Record<string, string[]>>((m, r) => ((m[r.account_id] ??= []).push(r.item_key), m), {});
 
+  return { p, lm, tm, accounts, extras, nm, live, active, onboarding, queue, missing, gapsAll, gapItems, overdue, dueSoon, mrr, noBackend, forMe, forMeLate };
+});
+
+export default async function DashboardPage() {
+  const me = (await getProfile())!;
+  const p = perms(me.role);
+  // start both loads now; the sections below wait only for what they show
+  void loadCore(me);
+  void loadSide();
+  const today = new Date();
+  return (
+    <>
+      <PageTitle title="Dashboard" />
+      <PageHead eyebrow={`${MONTHS_LONG[today.getMonth()]} ${today.getDate()}, ${today.getFullYear()}`} title={`Welcome back, ${firstName(me.name)}`}>
+        {p.create ? (
+          <Link className="btn primary" href="/accounts/new">
+            <Icon n="plus" /> New account
+          </Link>
+        ) : null}
+      </PageHead>
+      <Suspense fallback={<SkStats n={5} />}>
+        <Stats me={me} />
+      </Suspense>
+      <Suspense
+        fallback={
+          <>
+            <div className="grid c21"><SkCard lines={6} h={300} /><SkCard lines={4} h={300} /></div>
+            <div className="card"><div className="card-h"><Sk w={140} h={16} /></div><SkTable rows={8} cols={7} bare /></div>
+          </>
+        }
+      >
+        <Cards me={me} />
+      </Suspense>
+    </>
+  );
+}
+
+async function Stats({ me }: { me: Profile }) {
+  const { p, lm, accounts, active, onboarding, missing, gapsAll, gapItems, forMe, forMeLate, overdue, dueSoon, mrr, noBackend } = await derive(me);
+  return (
+      <div className="grid c5">
+        <Stat label={p.seesAll ? "All accounts" : "My accounts"} value={accounts.length} detail={`${active} active · ${onboarding.length} onboarding`} href="/accounts" />
+        <Stat label="Reports missing" value={missing.length} detail={`${monthLabel(lm)} reports due`} alert={!!missing.length} />
+        <Stat label="Access gaps" value={gapsAll.length} detail={`${gapItems} item${gapItems === 1 ? "" : "s"} still requested`} alert={!!gapsAll.length} />
+        <Stat label="Requests for me" value={forMe.length} detail={forMe.length ? `${forMeLate.length} overdue · ${forMe.length - forMeLate.length} on time` : "Nothing waiting on you"} alert={!!forMeLate.length} />
+        {p.billing ? (
+          <Stat label="Monthly recurring" value={<Money value={mrr} />} detail={<>{overdue.length ? <b style={{ color: "var(--bad)" }}>{overdue.length} overdue</b> : "0 overdue"} · {dueSoon.length} due this week</>} alert={!!overdue.length} />
+        ) : p.reassign ? (
+          <Stat label="Backend to assign" value={noBackend.length} detail={noBackend.length ? noBackend.map((a) => a.business).slice(0, 2).join(", ") : "All accounts have a backend team"} alert={!!noBackend.length} />
+        ) : (
+          <Stat label="Onboarding" value={onboarding.length} detail={onboarding.map((a) => a.business).slice(0, 2).join(", ") || "None in setup"} />
+        )}
+      </div>
+  );
+}
+
+async function Cards({ me }: { me: Profile }) {
+  const [{ p, lm, tm, accounts, extras, nm, live, queue, missing, gapsAll, overdue, dueSoon, noBackend, forMe }, { requested, notes }] = await Promise.all([derive(me), loadSide()]);
+  const reqItems = (requested ?? []).reduce<Record<string, string[]>>((m, r) => ((m[r.account_id] ??= []).push(r.item_key), m), {});
   type Alert = { tone: "bad" | "warn" | "info"; id: string; business: string; t: string; s: React.ReactNode; tab?: string };
   const alerts: Alert[] = [
     ...forMe.map((r) => { const d = r.due_on ? daysUntil(r.due_on) : null; return { tone: d != null && d < 0 ? "bad" : "warn", id: r.account_id, business: nm(r.account) === "someone" ? "Account" : (r.account as unknown as { business: string }).business, tab: "notes", t: `Request from ${nm(r.author).split(" ")[0]}${d != null ? ` · ${d < 0 ? `${-d} day${-d === 1 ? "" : "s"} overdue` : d === 0 ? "due today" : `due ${fmtDate(r.due_on)}`}` : ""}`, s: r.body.length > 70 ? r.body.slice(0, 70) + "…" : r.body } as Alert; }),
@@ -66,34 +140,10 @@ export default async function DashboardPage() {
     ...dueSoon.map((a) => { const s = extras.get(a.id)!; return { tone: "info" as const, id: a.id, business: a.business, tab: "billing", t: `Payment due ${s.pay.days === 0 ? "today" : `in ${s.pay.days} day${s.pay.days === 1 ? "" : "s"}`}`, s: <><Money value={s.mrr} /> · {fmtDate(s.pay.date)} · {s.method}</> }; }),
   ].sort((x, y) => ({ bad: 0, warn: 1, info: 2 })[x.tone] - ({ bad: 0, warn: 1, info: 2 })[y.tone]);
 
-  const today = new Date();
   const tableRows = [...accounts].sort((x, y) => Number(!!extras.get(y.id)?.missingReport) - Number(!!extras.get(x.id)?.missingReport) || x.business.localeCompare(y.business)).slice(0, 8);
 
   return (
     <>
-      <PageTitle title="Dashboard" />
-      <PageHead eyebrow={`${MONTHS_LONG[today.getMonth()]} ${today.getDate()}, ${today.getFullYear()}`} title={`Welcome back, ${firstName(me.name)}`}>
-        {p.create ? (
-          <Link className="btn primary" href="/accounts/new">
-            <Icon n="plus" /> New account
-          </Link>
-        ) : null}
-      </PageHead>
-
-      <div className="grid c5">
-        <Stat label={p.seesAll ? "All accounts" : "My accounts"} value={accounts.length} detail={`${active} active · ${onboarding.length} onboarding`} href="/accounts" />
-        <Stat label="Reports missing" value={missing.length} detail={`${monthLabel(lm)} reports due`} alert={!!missing.length} />
-        <Stat label="Access gaps" value={gapsAll.length} detail={`${gapItems} item${gapItems === 1 ? "" : "s"} still requested`} alert={!!gapsAll.length} />
-        <Stat label="Requests for me" value={forMe.length} detail={forMe.length ? `${forMeLate.length} overdue · ${forMe.length - forMeLate.length} on time` : "Nothing waiting on you"} alert={!!forMeLate.length} />
-        {p.billing ? (
-          <Stat label="Monthly recurring" value={<Money value={mrr} />} detail={<>{overdue.length ? <b style={{ color: "var(--bad)" }}>{overdue.length} overdue</b> : "0 overdue"} · {dueSoon.length} due this week</>} alert={!!overdue.length} />
-        ) : p.reassign ? (
-          <Stat label="Backend to assign" value={noBackend.length} detail={noBackend.length ? noBackend.map((a) => a.business).slice(0, 2).join(", ") : "All accounts have a backend team"} alert={!!noBackend.length} />
-        ) : (
-          <Stat label="Onboarding" value={onboarding.length} detail={onboarding.map((a) => a.business).slice(0, 2).join(", ") || "None in setup"} />
-        )}
-      </div>
-
       {p.reassign ? (
         <div className={`card queue ${noBackend.length ? "queue-hot" : ""}`}>
           <div className="card-h">

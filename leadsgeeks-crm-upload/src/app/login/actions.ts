@@ -1,5 +1,6 @@
 "use server";
 import { redirect } from "next/navigation";
+import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { safeNext, sessionId } from "@/lib/mfa";
@@ -56,5 +57,7 @@ export async function signOut() {
   const sid = await sessionId(supabase).catch(() => null);
   if (sid) await createAdminClient().from("mfa_session_passes").delete().eq("session_id", sid);
   await supabase.auth.signOut();
+  // drop every page this browser kept in memory (staleTimes), so the next person on it sees nothing of ours
+  revalidatePath("/", "layout");
   redirect("/login");
 }
