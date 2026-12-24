@@ -24,13 +24,13 @@ You need 32 random bytes encoded as base64 (a string of 44 characters ending in 
 select encode(gen_random_bytes(32), 'base64');
 ```
 
-Copy the output somewhere safe (password manager). This is `LOGIN_ENCRYPTION_KEY`. If it is lost, every stored client password becomes unreadable.
+Copy the output into a password manager first, then paste it into Vercel as `VAULT_ENCRYPTION_KEY` (Vercel cannot show it again). If it is lost, every saved client password becomes unreadable. Until it is set, saving logins is switched off with the message "Saving logins is not switched on yet." (The older `LOGIN_ENCRYPTION_KEY` is no longer used.)
 
 ## 4. Vercel (hosting) — done
 
 Live at https://crm.leadsgeeks.ai (the old https://leadsgeeks-crm.vercel.app still works) on the LeadsGeeks Vercel account (Pro plan). The project builds from the `leadsgeeks-crm-upload` folder of the GitHub repository and redeploys automatically on every push to `main`.
 
-Environment variables are set in Vercel → Project → Settings → Environment Variables. The Supabase integration manages the Supabase URL and keys; `LOGIN_ENCRYPTION_KEY` and `NEXT_PUBLIC_APP_URL` were added by hand. Supabase → Authentication → URL Configuration: Site URL `https://crm.leadsgeeks.ai`, redirect URL `https://crm.leadsgeeks.ai/**`. The `team-admin` Edge Function uses its `APP_URL` secret (falls back to `https://crm.leadsgeeks.ai`).
+Environment variables are set in Vercel → Project → Settings → Environment Variables. The Supabase integration manages the Supabase URL and keys; `VAULT_ENCRYPTION_KEY` and `NEXT_PUBLIC_APP_URL` are added by hand. Supabase → Authentication → URL Configuration: Site URL `https://crm.leadsgeeks.ai`, redirect URL `https://crm.leadsgeeks.ai/**`. The `team-admin` Edge Function uses its `APP_URL` secret (falls back to `https://crm.leadsgeeks.ai`).
 
 ## 5. Custom domain — done (Dec 17, 2026)
 

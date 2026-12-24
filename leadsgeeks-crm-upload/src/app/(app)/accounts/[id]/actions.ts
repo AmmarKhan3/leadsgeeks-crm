@@ -2,9 +2,7 @@
 import { revalidatePath } from "next/cache";
 import { createClient, getProfile } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { encrypt, decrypt } from "@/lib/crypto";
 import { CHECK_STATUS, itemLabel, type CheckStatus } from "@/lib/constants";
-import { canOpenLogins } from "@/lib/perms";
 import { findMentions } from "@/lib/notify-core";
 import { fmtDate } from "@/lib/format";
 import { notify, requireMember, assignmentNotes, type Notification } from "@/lib/session";
@@ -47,47 +45,8 @@ export async function saveChecklistItem(accountId: string, itemKey: string, form
   if (cur && cur.status !== status) await logChange(accountId, "Access", lbl, CHECK_STATUS[cur.status as CheckStatus].label, CHECK_STATUS[status].label);
   if (cur && cur.note !== note) await logChange(accountId, "Access", `${lbl} note`, cur.note, note);
 
-  // login (vault) fields: only when the caller is on the account team
-  const team = await teamFor(accountId);
-  if (team && canOpenLogins(me, team) && formData.has("login_url")) {
-    const login_url = cleanUrl(String(formData.get("login_url") ?? ""), "Login page");
-    const username = String(formData.get("username") ?? "").trim();
-    const password = String(formData.get("password") ?? "");
-    const keep = formData.get("password_unchanged") === "1";
-    const { data: old } = await supabase.from("checklist_logins").select("login_url, username, password_ciphertext").eq("account_id", accountId).eq("item_key", itemKey).maybeSingle();
-    const has = !!(login_url || username || password || (keep && old?.password_ciphertext));
-    if (!has && old) {
-      await supabase.from("checklist_logins").delete().eq("account_id", accountId).eq("item_key", itemKey);
-      await logChange(accountId, "Login", `${lbl} login removed`, old.login_url || old.username, "");
-    } else if (has) {
-      const password_ciphertext = keep && old ? old.password_ciphertext : password ? encrypt(password) : "";
-      const { error: e2 } = await supabase.from("checklist_logins").upsert({ account_id: accountId, item_key: itemKey, login_url, username, password_ciphertext, updated_by: me.id, updated_at: new Date().toISOString() });
-      if (e2) throw new Error(e2.message);
-      if (!old) await logChange(accountId, "Login", `${lbl} login added`, "", login_url || username);
-      else {
-        const changed = [login_url !== old.login_url ? "URL" : "", username !== old.username ? "username" : "", !keep && password ? "password" : ""].filter(Boolean);
-        if (changed.length) await logChange(accountId, "Login", `${lbl} login updated`, "", changed.join(", "));
-      }
-    }
-  }
+  // logins are saved in the vault (app/(app)/logins/actions.ts), not here
   revalidatePath(`/accounts/${accountId}`);
-}
-
-export type RevealResult = { url: string; username: string; password: string };
-
-/** Decrypts a stored login for an allowed caller and writes the audit row. Never cached. */
-export async function revealLogin(accountId: string, itemKey: string, action: "revealed the password" | "copied the password" | "copied the username" | "opened the login page"): Promise<RevealResult> {
-  // the decrypt below uses the service role, so check active + two-step verification here explicitly as well
-  const me = await requireMember();
-  if (!me.active) throw new Error("Not signed in");
-  const team = await teamFor(accountId);
-  if (!team || !canOpenLogins(me, team)) throw new Error("Only the account team and admins can open this login");
-  const admin = createAdminClient();
-  const { data } = await admin.from("checklist_logins").select("login_url, username, password_ciphertext").eq("account_id", accountId).eq("item_key", itemKey).maybeSingle();
-  if (!data) throw new Error("No login stored");
-  await admin.from("login_reveals").insert({ account_id: accountId, item_key: itemKey, user_id: me.id, action });
-  const wantsPassword = action === "revealed the password" || action === "copied the password";
-  return { url: data.login_url, username: data.username, password: wantsPassword && data.password_ciphertext ? decrypt(data.password_ciphertext) : "" };
 }
 
 export async function addNote(accountId: string, formData: FormData) {

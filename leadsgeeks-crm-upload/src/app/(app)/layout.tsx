@@ -9,6 +9,7 @@ import { MoneyToggle } from "@/components/money";
 import { AppShell } from "@/components/shell";
 import { appGate } from "@/lib/mfa";
 import { loginName } from "@/lib/usernames";
+import { hasLoginsPage } from "@/lib/vault-core";
 
 async function markAllRead() {
   "use server";
@@ -29,9 +30,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   if (!me) redirect("/deactivated");
   const p = perms(me.role);
   const supabase = await createClient();
-  const [{ count: accountCount }, { data: notifs }] = await Promise.all([
+  const [{ count: accountCount }, { data: notifs }, { count: waitingRequests }] = await Promise.all([
     supabase.from("accounts").select("id", { count: "exact", head: true }),
     supabase.from("notifications").select("id, type, text, account_id, read, at").eq("user_id", me.id).order("at", { ascending: false }).limit(12),
+    me.role === "admin" ? supabase.from("login_requests").select("id", { count: "exact", head: true }).eq("status", "pending") : Promise.resolve({ count: null }),
   ]);
   const unread = (notifs ?? []).filter((n) => !n.read).length;
 
@@ -42,6 +44,11 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         {p.seesAll ? "All accounts" : me.role === "sales" ? "Closed accounts" : "My accounts"}
       </NavLink>
       {p.create ? <NavLink href="/accounts/new" icon="plus">New account</NavLink> : null}
+      {hasLoginsPage(me.role) ? (
+        <NavLink href="/logins" icon="key" count={waitingRequests ? waitingRequests : undefined}>
+          Logins
+        </NavLink>
+      ) : null}
       {p.manageUsers ? (
         <>
           <div className="nav-label">Admin</div>

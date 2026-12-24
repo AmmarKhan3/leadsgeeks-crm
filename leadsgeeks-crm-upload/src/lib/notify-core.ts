@@ -24,10 +24,24 @@ const GROUP_OF: Record<string, NotifyGroup> = {
 };
 export const groupOf = (type: string): NotifyGroup | null => GROUP_OF[type] ?? null;
 
+/**
+ * Password requests and their decisions: always sent (bell and Slack), whatever the person's settings say, because
+ * someone is waiting on them. Deactivated people still get nothing.
+ */
+export const ALWAYS_SEND = new Set(["login_request", "login_decision"]);
+
+/** Where a notification opens: password requests go to the requests list, decisions to the client's logins. */
+export function notificationHref(n: { type: string; account_id?: string | null }): string {
+  if (n.type === "login_request") return "/logins?tab=requests";
+  if (n.type === "login_decision" && n.account_id) return `/accounts/${encodeURIComponent(n.account_id)}?tab=logins`;
+  return n.account_id ? `/accounts/${encodeURIComponent(n.account_id)}` : "/notifications";
+}
+
 export type NotifyPrefs = Partial<Record<NotifyGroup | "slack", boolean>>;
 
 /** A missing setting means on. */
-export function wantsSlack(prefs: NotifyPrefs | null | undefined, group: NotifyGroup | null): boolean {
+export function wantsSlack(prefs: NotifyPrefs | null | undefined, group: NotifyGroup | null, type?: string): boolean {
+  if (type && ALWAYS_SEND.has(type)) return true;
   if (!group) return false;
   const p = prefs ?? {};
   return p.slack !== false && p[group] !== false;
@@ -84,6 +98,8 @@ const EMOJI: Record<string, string> = {
   approval: ":hourglass_flowing_sand:",
   report: ":page_facing_up:",
   payment: ":warning:",
+  login_request: ":lock:",
+  login_decision: ":key:",
 };
 
 export type SlackMessage = { text: string; blocks: unknown[] };
@@ -94,7 +110,7 @@ export type SlackMessage = { text: string; blocks: unknown[] };
  */
 export function buildSlackMessage(n: { type: string; text: string; account_id?: string | null }, appUrl: string): SlackMessage {
   const base = appUrl.replace(/\/+$/, "");
-  const url = n.account_id ? `${base}/accounts/${encodeURIComponent(n.account_id)}` : `${base}/notifications`;
+  const url = `${base}${notificationHref(n)}`;
   const line = `${EMOJI[n.type] ?? ":bell:"} ${slackEscape(n.text)}`;
   return {
     text: `${n.text} · Open in CRM: ${url}`,
@@ -176,7 +192,7 @@ export async function deliverSlack(
         out.push({ user_id: r.id, status: "skipped", why: "deactivated" });
         continue;
       }
-      if (!wantsSlack(r.notify_prefs, groupOf(n.type))) {
+      if (!wantsSlack(r.notify_prefs, groupOf(n.type), n.type)) {
         out.push({ user_id: r.id, status: "skipped", why: "settings" });
         continue;
       }

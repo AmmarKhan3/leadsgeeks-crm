@@ -7,8 +7,12 @@ import { isHttpUrl } from "@/lib/urls";
 import { countryName, regionName } from "@/lib/address";
 import { notFound } from "next/navigation";
 import { getProfile, createClient } from "@/lib/supabase/server";
-import { perms, canOpenLogins } from "@/lib/perms";
-import { getAccount, getChecklist, getLoginIndex, listTeam, ownerLabel, ord, type Account } from "@/lib/data";
+import { perms } from "@/lib/perms";
+import { vaultAccess } from "@/lib/vault-core";
+import { vaultEnabled } from "@/lib/crypto";
+import { askStateFor, loginRequests, vaultLogins } from "@/lib/vault";
+import { LoginsView } from "../../logins/logins-view";
+import { getAccount, getChecklist, listTeam, ownerLabel, ord, type Account } from "@/lib/data";
 import { CHANGE_AREAS, ROLES, CHECKLIST_ITEMS, neededItems, type Role, type CheckStatus } from "@/lib/constants";
 import { fmtDate, fmtDateTime, monthLabel, thisMonth, lastMonth, daysUntil } from "@/lib/format";
 import { Person, StatusPill, ApprovalChip, Pill, Empty, Avatar, TeamList, Tags, Stat, Banner } from "@/components/ui";
@@ -20,8 +24,8 @@ import { ReassignButton, ReportLink, UploadReportButton, EditBillingButton, LogP
 import { addNote, decideApproval, resubmit, setRequestDone, setStatus, togglePin } from "./actions";
 import { STATUSES } from "@/lib/constants";
 
-type Tab = "overview" | "checklist" | "reports" | "billing" | "notes" | "changes";
-type SP = { tab?: Tab; edit?: string; f?: string; view?: string; area?: string };
+type Tab = "overview" | "checklist" | "logins" | "reports" | "billing" | "notes" | "changes";
+type SP = { tab?: Tab; edit?: string; f?: string; view?: string; area?: string; add?: string };
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
   // runs alongside the layout's sign-in check, so it checks for itself: no name for a closed or inactive session
@@ -39,13 +43,16 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
   const lm = lastMonth();
   // The header and the tab badges load first (the badges in one database call, under the person's own row-level
   // security); each tab then loads only its own data, inside a Suspense boundary so the page shows at once.
-  const [a, counts, team] = await Promise.all([
+  const [a, counts, team, loginCount] = await Promise.all([
     getAccount(id),
     supabase.rpc("account_tab_counts", { p_account: id, p_last_month: `${lm}-01` }).single(),
     p.reassign ? listTeam() : Promise.resolve([]),
+    supabase.from("vault_logins").select("id", { count: "exact", head: true }).eq("account_id", id),
   ]);
   if (!a) notFound();
-  const canLogins = canOpenLogins(me, a);
+  // who may see this client's logins (the database checks the same rule again on every call)
+  const access = vaultAccess(me, a);
+  const canLogins = access !== null;
   const live = a.approval === "approved";
   type Counts = { statuses: Record<string, CheckStatus>; reports: number; has_last_month_report: boolean; open_requests: number; notes: number; changes: number };
   const c = (counts.data as Counts | null) ?? { statuses: {}, reports: 0, has_last_month_report: false, open_requests: 0, notes: 0, changes: 0 };
@@ -60,6 +67,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
   const tabs: [Tab, string, React.ReactNode][] = [
     ["overview", "Overview", null],
     ["checklist", "Access checklist", <span key="c" className={`badge ${requested ? "warn" : ""}`}>{have}/{rel.length}</span>],
+    ...(canLogins ? ([["logins", "Logins", access === "ask" ? <Icon key="l" n="lock" /> : <span key="l" className="badge">{loginCount.count ?? 0}</span>]] as [Tab, string, React.ReactNode][]) : []),
     ["reports", "Reports", missingReport ? <span key="r" className="badge warn">overdue</span> : <span key="r" className="badge">{c.reports}</span>],
     ["billing", "Billing", p.billing ? null : <Icon key="b" n="lock" />],
     ["notes", "Notes & requests", c.open_requests ? <span key="n" className="badge warn">{c.open_requests} open</span> : <span key="n" className="badge">{c.notes}</span>],
@@ -154,6 +162,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
       <Suspense key={tab} fallback={<TabSkeleton tab={tab} />}>
         {tab === "overview" ? <Overview a={a} /> : null}
         {tab === "checklist" ? <ChecklistTab a={a} /> : null}
+        {tab === "logins" ? (canLogins ? <LoginsTab a={a} /> : <div className="card"><Empty icon="lock" title="Logins are kept for the client's team" text="Admins, the team lead, the assigned backend people and the CS owner see this client's logins." /></div>) : null}
         {tab === "reports" ? <ReportsTab a={a} /> : null}
         {tab === "billing" ? (p.billing ? <Billing a={a} meName={me.name} /> : <div className="card"><Empty icon="lock" title="Billing is visible to Customer Success and Admins only" text={`Signed in as ${me.name} (${ROLES[me.role].label}). Ask the CS owner${a.cs?.name ? `, ${a.cs.name},` : ""} if you need billing details.`} /></div>) : null}
         {tab === "notes" ? <NotesTab a={a} /> : null}
@@ -164,11 +173,18 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
 
   // ------------------------------------------------------------ tabs
   async function ChecklistTab({ a }: { a: Account }) {
-    const [savedChecks, logins] = await Promise.all([getChecklist(a.id), getLoginIndex(a.id)]);
+    const [savedChecks, logins] = await Promise.all([getChecklist(a.id), canLogins ? vaultLogins(a.id) : Promise.resolve([])]);
     const checks = CHECKLIST_ITEMS.map(
       (it) => savedChecks.find((x) => x.item_key === it.key) ?? { item_key: it.key, status: (neededKeys.has(it.key) ? "pending" : "none") as CheckStatus, note: "", external_link: "", updated_at: "", updated_by: null, updater: null },
     );
-    return <Checklist accountId={a.id} rows={checks} logins={logins} canEdit={p.editChecklist} canLogins={canLogins} website={a.website} />;
+    const linked = [...new Set(logins.map((l) => l.item_key).filter((k): k is string => !!k))];
+    return <Checklist accountId={a.id} rows={checks} linked={linked} loginCount={logins.length} canEdit={p.editChecklist} canLogins={canLogins} canSave={canLogins && vaultEnabled()} />;
+  }
+
+  async function LoginsTab({ a }: { a: Account }) {
+    const [logins, requests] = await Promise.all([vaultLogins(a.id), access === "ask" ? loginRequests({ accountId: a.id, mineOnly: me.id, limit: 20 }) : Promise.resolve([])]);
+    const group = { id: a.id, business: a.business, website: a.website, access: access!, ask: askStateFor(requests, a.id, me.id), logins };
+    return <LoginsView groups={[group]} canSave={vaultEnabled()} layout="client" addItem={sp.add ?? null} />;
   }
 
   async function ReportsTab({ a }: { a: Account }) {
@@ -585,7 +601,10 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
       supabase.from("change_log").select("*, by_p:profiles(name, role)").eq("account_id", a.id).order("at", { ascending: false }).limit(300),
       canLogins ? supabase.from("login_reveals").select("*, user:profiles(name, role)").eq("account_id", a.id).order("at", { ascending: false }).limit(50) : Promise.resolve({ data: [] as never[] }),
     ]);
-    const tone: Record<string, string> = { Details: "info", Contacts: "info", Status: "accent", Access: "ok", Login: "dark", Team: "warn", Approval: "bad", Reports: "muted", Account: "muted" };
+    const loginNames = new Map((canLogins ? await vaultLogins(a.id) : []).map((l) => [l.id, l.name]));
+    const loginName = (r: { login_id?: string | null; item_key?: string | null }) =>
+      r.login_id ? loginNames.get(r.login_id) ?? "A removed login" : r.item_key ? CHECKLIST_ITEMS.find((i) => i.key === r.item_key)?.label ?? r.item_key : "Login";
+    const tone: Record<string, string> = { Details: "info", Contacts: "info", Status: "accent", Access: "ok", Logins: "dark", Team: "warn", Approval: "bad", Reports: "muted", Account: "muted" };
     const all = changes ?? [];
     const list = all.filter((c) => area === "all" || c.area === area);
     type P = { name: string; role: Role } | null;
@@ -630,7 +649,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
                       <tr key={r.id}>
                         <td className="nowrap mono">{fmtDateTime(r.at)}</td>
                         <td><Person name={(r.user as P)?.name} role={(r.user as P)?.role} size="sm" /></td>
-                        <td><b>{r.item_key}</b></td>
+                        <td><b>{loginName(r)}</b></td>
                         <td>{r.action}</td>
                       </tr>
                     ))}

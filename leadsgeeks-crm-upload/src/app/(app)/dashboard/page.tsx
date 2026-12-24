@@ -15,6 +15,8 @@ import { PageTitle } from "@/components/page-title";
 import { AccountsTable } from "@/components/accounts-table";
 import { decideApproval } from "@/app/(app)/accounts/[id]/actions";
 import { Confirm } from "@/app/(app)/accounts/[id]/widgets";
+import { loginRequests } from "@/lib/vault";
+import { fmtDateTime } from "@/lib/format";
 
 export const metadata = { title: "Dashboard" };
 
@@ -86,6 +88,11 @@ export default async function DashboardPage() {
           </Link>
         ) : null}
       </PageHead>
+      {me.role === "admin" ? (
+        <Suspense fallback={null}>
+          <PasswordRequests />
+        </Suspense>
+      ) : null}
       <Suspense fallback={<SkStats n={5} />}>
         <Stats me={me} />
       </Suspense>
@@ -100,6 +107,37 @@ export default async function DashboardPage() {
         <Cards me={me} />
       </Suspense>
     </>
+  );
+}
+
+/** Admins: password requests from Customer Success that are waiting for a decision (only shown when there are some). */
+async function PasswordRequests() {
+  const waiting = (await loginRequests({ limit: 50 })).filter((r) => r.status === "pending");
+  if (!waiting.length) return null;
+  return (
+    <div className="card queue queue-hot">
+      <div className="card-h">
+        <h3>Password requests</h3>
+        <Pill tone="warn" plain>{waiting.length} waiting</Pill>
+        <div className="spacer" />
+        <Link prefetch={false} href="/logins?tab=requests" className="btn primary sm"><Icon n="key" /> Review requests</Link>
+      </div>
+      <div className="tablewrap">
+        <table className="tbl compact">
+          <thead><tr><th>Who</th><th>Client</th><th>Reason</th><th>Asked at</th></tr></thead>
+          <tbody>
+            {waiting.slice(0, 5).map((r) => (
+              <tr key={r.id}>
+                <td><b>{r.requester?.name ?? "Someone"}</b></td>
+                <td>{r.account?.business ?? "Client"}</td>
+                <td style={{ maxWidth: "40ch", wordBreak: "break-word" }}>{r.reason}</td>
+                <td className="nowrap mono">{fmtDateTime(r.requested_at)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
   );
 }
 

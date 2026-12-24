@@ -363,4 +363,113 @@
     color: var(--fg-3);
     font-size: 13px;
   }
+  /* logins vault (app/(app)/logins) */
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+  .vault-group {
+    animation: vault-in 0.15s ease-out;
+  }
+  @keyframes vault-in {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  .vault-client {
+    color: var(--fg);
+    text-decoration: none;
+  }
+  .vault-client:hover {
+    text-decoration: underline;
+  }
+  .vault-sub,
+  .vault-tbl .sub,
+  .vault-hint,
+  .vault-locked {
+    color: var(--fg-2);
+  }
+  .vault-locked {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-weight: 600;
+    font-size: 12.5px;
+  }
+  .vault-type {
+    font-weight: 600;
+  }
+  .vault-user,
+  .vault-pw {
+    max-width: 28ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .vault-pw {
+    min-width: 10ch;
+  }
+  .vault-err {
+    color: var(--bad);
+    font-weight: 600;
+  }
+  .vault-extra td {
+    background: var(--surface-2);
+  }
+  .vault-note {
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-size: 13px;
+    margin-bottom: 4px;
+  }
+  .vault-banner {
+    margin: 12px 18px 0;
+  }
+  .vault-pending-dot {
+    color: var(--warn);
+  }
+  @media (max-width: 720px) {
+    .vault-tbl thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+    }
+    .vault-tbl tr {
+      display: grid;
+      gap: 6px;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--line);
+    }
+    .vault-tbl td {
+      display: block;
+      padding: 0;
+      border: 0;
+    }
+    .vault-tbl td.r {
+      text-align: left;
+    }
+    .vault-tbl td.r .row {
+      justify-content: flex-start !important;
+      flex-wrap: wrap !important;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .vault-group {
+      animation: none;
+    }
+  }
 }

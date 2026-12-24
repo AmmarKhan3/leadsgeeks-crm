@@ -1,5 +1,4 @@
 import type { Role } from "@/lib/constants";
-import type { Profile } from "@/lib/supabase/server";
 
 export function perms(role: Role) {
   return {
@@ -19,7 +18,4 @@ export function perms(role: Role) {
 
 export type AccountTeam = { cs_id: string | null; lead_id: string | null; backend: { user_id: string }[] };
 
-/** Admins and the account team (CS owner, team lead, assigned backend) may open stored logins. */
-export function canOpenLogins(me: Profile, a: AccountTeam) {
-  return me.role === "admin" || a.cs_id === me.id || a.lead_id === me.id || a.backend.some((b) => b.user_id === me.id);
-}
+export { vaultAccess } from "./vault-core";

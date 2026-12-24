@@ -180,4 +180,4 @@ export const LOGIN_URLS: Record<string, string> = {
   ghl: "https://app.gohighlevel.com", n8n: "https://app.n8n.cloud", recept: "https://dashboard.retellai.com", cmssite: "https://cms.leadsgeeks.ai",
 };
 
-export const CHANGE_AREAS = ["Details", "Contacts", "Status", "Access", "Login", "Team", "Approval", "Reports", "Account"] as const;
+export const CHANGE_AREAS = ["Details", "Contacts", "Status", "Access", "Logins", "Team", "Approval", "Reports", "Account"] as const;

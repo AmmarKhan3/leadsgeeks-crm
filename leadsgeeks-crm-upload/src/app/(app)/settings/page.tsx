@@ -135,17 +135,18 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
             <div className="card-h"><Icon n="slack" size={18} /><h3>Notifications</h3>{bot ? (mine?.slack_user_id ? <Pill tone="ok" plain>Slack linked</Pill> : null) : <Pill tone="muted" plain>Slack not connected yet</Pill>}</div>
             <div className="card-b stack" style={{ gap: 14 }}>
               <p className="small muted" style={{ margin: 0 }}>Everything always shows in your inbox here. Slack messages come privately from the CRM bot, with a link to the account. They never include client passwords or payment amounts.</p>
-              <Switch name="slack" defaultChecked={prefs.slack !== false} label="Send my notifications to Slack" hint="Turn off to get nothing on Slack" />
+              <Switch name="slack" defaultChecked={prefs.slack !== false} label="Send my notifications to Slack" hint="Turn off to get nothing on Slack (except password requests, below)" />
               {NOTIFY_GROUPS.map((g) => (
                 <Switch key={g.key} name={g.key} defaultChecked={prefs[g.key] !== false} label={g.label} hint={g.hint} />
               ))}
+              <p className="small muted" style={{ margin: 0 }}>Password requests can&apos;t be switched off: admins always hear when Customer Success asks for a client&apos;s passwords, and the person who asked always hears the answer, in Slack when you&apos;re on it and here in the bell.</p>
               <div className="row" style={{ justifyContent: "flex-end" }}><SubmitButton className="btn primary sm" pendingLabel="Saving…">Save</SubmitButton></div>
             </div>
           </form>
           <div className="card">
             <div className="card-h"><Icon n="lock" size={18} /><h3>Client logins</h3></div>
             <div className="card-b stack" style={{ gap: 12 }}>
-              <p className="small muted">Client logins are stored encrypted and can only be opened from a session that passed two-step verification. The encryption key is not in the database. Only the account team (CS owner, team lead, assigned backend) and admins can open one. Every open, reveal and copy is written to the account&apos;s log. Copied passwords clear from your clipboard after 30 seconds, and a revealed password hides again after 20 seconds.</p>
+              <p className="small muted">Client logins are stored encrypted and can only be opened from a session that passed two-step verification. The encryption key is not in the database. Admins, the client&apos;s team lead and its assigned backend people can open them. Customer Success sees the client&apos;s logins, and opens passwords and notes after an admin approves a request, for one hour. Sales sees none. Every open, reveal and copy is written to the client&apos;s log. Copied passwords clear from your clipboard after 30 seconds, and a revealed password hides again after 20 seconds.</p>
             </div>
           </div>
           {p.billing ? (

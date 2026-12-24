@@ -84,7 +84,7 @@ export function Finder({ placeholder }: { placeholder: string }) {
         ref={input}
         type="search"
         placeholder={placeholder}
-        aria-label="Find an account"
+        aria-label="Find an account or login"
         role="combobox"
         aria-expanded={open}
         aria-controls="finder-list"
@@ -102,12 +102,12 @@ export function Finder({ placeholder }: { placeholder: string }) {
           {!items ? (
             <div className="finder-note">{failed ? "Could not load the list. Close and try again." : "Loading…"}</div>
           ) : !shown.length ? (
-            <div className="finder-note">{q.trim() ? "No account matches." : "No accounts yet."}</div>
+            <div className="finder-note">{q.trim() ? "Nothing matches." : "No accounts yet."}</div>
           ) : (
             shown.map((it, i) => (
-              <button key={it.id} id={`finder-${i}`} role="option" aria-selected={sel === i} type="button" className={`finder-item ${sel === i ? "sel" : ""}`} onMouseEnter={() => setSel(i)} onClick={() => go(it.href)}>
-                <Icon n="accounts" />
-                <span><b>{it.title}</b><span className="sub">{it.sub}</span></span>
+              <button key={`${it.kind}-${it.id}`} id={`finder-${i}`} role="option" aria-selected={sel === i} type="button" className={`finder-item ${sel === i ? "sel" : ""}`} onMouseEnter={() => setSel(i)} onClick={() => go(it.href)}>
+                <Icon n={it.kind === "login" ? "key" : "accounts"} />
+                <span><b>{it.title}</b><span className="sub">{it.kind === "login" ? `Login · ${it.sub}` : it.sub}</span></span>
               </button>
             ))
           )}

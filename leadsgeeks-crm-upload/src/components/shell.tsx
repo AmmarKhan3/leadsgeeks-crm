@@ -7,6 +7,7 @@ import { Avatar } from "./ui";
 import { TopbarTitle } from "./page-title";
 import { Finder } from "./finder";
 import { fmtDateTime } from "@/lib/format";
+import { notificationHref } from "@/lib/notify-core";
 
 type Notif = { id: number; type: string; text: string; account_id: string | null; read: boolean; at: string };
 
@@ -148,7 +149,7 @@ function Bell({ notifications, unread, markAllRead }: { notifications: Notif[]; 
                 className={`ni ${n.read ? "" : "unread"}`}
                 onClick={() => {
                   setOpen(false);
-                  router.push(n.account_id ? `/accounts/${n.account_id}` : "/notifications");
+                  router.push(notificationHref(n));
                 }}
               >
                 <span className="ic">

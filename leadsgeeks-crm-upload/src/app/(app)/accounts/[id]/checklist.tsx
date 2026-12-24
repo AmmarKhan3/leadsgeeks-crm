@@ -1,22 +1,22 @@
 "use client";
+import Link from "next/link";
 import { SubmitButton } from "@/components/submit-button";
-import { useEffect, useRef, useState, useTransition } from "react";
-import { isHttpUrl } from "@/lib/urls";
-import { CHECKLIST_GROUPS, CHECK_ORDER, checkLabel, checkHelp, LOGIN_URLS, type CheckStatus } from "@/lib/constants";
+import { useEffect, useState, useTransition } from "react";
+import { CHECKLIST_GROUPS, CHECK_ORDER, checkLabel, checkHelp, type CheckStatus } from "@/lib/constants";
 import { fmtDate } from "@/lib/format";
 import { Icon } from "@/components/icons";
 import { Modal } from "@/components/modal";
-import { revealLogin, saveChecklistItem, setChecklistStatus } from "./actions";
+import { saveChecklistItem, setChecklistStatus } from "./actions";
 import type { ChecklistRow } from "@/lib/data";
 
-type LoginIdx = { item_key: string; login_url: string; username: string; updated_at: string };
-type Props = { accountId: string; rows: ChecklistRow[]; logins: LoginIdx[]; canEdit: boolean; canLogins: boolean; website: string | null };
+// Logins live in the logins vault (the client's Logins tab). The key icon here opens that tab: on the saved login
+// when an item has one, or the add window for it when someone may save logins.
+type Props = { accountId: string; rows: ChecklistRow[]; linked: string[]; loginCount: number; canEdit: boolean; canLogins: boolean; canSave: boolean };
 
-export function Checklist({ accountId, rows, logins, canEdit, canLogins, website }: Props) {
+export function Checklist({ accountId, rows, linked, loginCount, canEdit, canLogins, canSave }: Props) {
   const byKey = new Map(rows.map((r) => [r.item_key, r]));
-  const loginFor = (k: string) => logins.find((l) => l.item_key === k);
+  const hasLogin = (k: string) => linked.includes(k);
   const [menu, setMenu] = useState<string | null>(null);
-  const [open, setOpen] = useState<string | null>(null);
   const [edit, setEdit] = useState<string | null>(null);
   const [pending, start] = useTransition();
 
@@ -25,7 +25,6 @@ export function Checklist({ accountId, rows, logins, canEdit, canLogins, website
       const t = e.target as HTMLElement;
       if (!t.closest("[data-pop]")) {
         setMenu(null);
-        setOpen(null);
       }
     };
     document.addEventListener("click", h);
@@ -47,7 +46,7 @@ export function Checklist({ accountId, rows, logins, canEdit, canLogins, website
             <b>
               {have} of {relevant.length} accesses in hand
             </b>
-            {canLogins ? <span className="muted small" style={{ marginLeft: 8 }}>{logins.length} logins stored</span> : null}
+            {canLogins ? <Link prefetch={false} href={`/accounts/${accountId}?tab=logins`} className="link small" style={{ marginLeft: 8 }}>{loginCount} logins saved</Link> : null}
             <div className="muted small">
               {[
                 relevant.filter((r) => r.status === "requested").length ? `${relevant.filter((r) => r.status === "requested").length} waiting on the client` : "",
@@ -63,9 +62,9 @@ export function Checklist({ accountId, rows, logins, canEdit, canLogins, website
           </div>
           <div className="muted small" style={{ maxWidth: "38ch" }}>
             {canEdit ? (
-              <>Click a status chip to change it. Click an item name to add a note or the login. The <Icon n="key" size={13} style={{ display: "inline", verticalAlign: -2 }} /> key opens the login page and shows the username and password ({canLogins ? "account team and admins only" : "you are not on this account's team"}).</>
+              <>Click a status chip to change it. Click an item name to add a note. The <Icon n="key" size={13} style={{ display: "inline", verticalAlign: -2 }} /> key opens the item&apos;s login on the Logins tab ({canLogins ? "this client's team and admins only" : "you are not on this client's team"}).</>
             ) : (
-              <><Icon n="eye" size={14} style={{ display: "inline", verticalAlign: -2 }} /> View only. Logins are stored encrypted and only the account team can open them.</>
+              <><Icon n="eye" size={14} style={{ display: "inline", verticalAlign: -2 }} /> View only. Logins are stored encrypted and only the client&apos;s team can open them.</>
             )}
           </div>
         </div>
@@ -97,12 +96,12 @@ export function Checklist({ accountId, rows, logins, canEdit, canLogins, website
                 <i style={{ width: `${rel.length ? (gHave / rel.length) * 100 : 0}%` }} />
               </div>
               {items.map(({ key, label, row }) => {
-                const lg = loginFor(key);
+                const lg = hasLogin(key);
                 const st = row.status;
                 return (
                   <div key={key} className={`b-item ${st}`}>
                     {canEdit ? (
-                      <button className="n" onClick={() => setEdit(key)} title={row.note || "Add a note or login"} type="button">
+                      <button className="n" onClick={() => setEdit(key)} title={row.note || "Add a note"} type="button">
                         {label}
                         {row.note ? <span className="note-dot" aria-label="Has a note" /> : null}
                       </button>
@@ -112,21 +111,18 @@ export function Checklist({ accountId, rows, logins, canEdit, canLogins, website
                         {row.note ? <span className="note-dot" /> : null}
                       </span>
                     )}
-                    {st === "have" && lg && canLogins ? (
-                      <span className="ckwrap" data-pop>
-                        <button className={`key on ${open === key ? "open" : ""}`} onClick={() => { setOpen(open === key ? null : key); setMenu(null); }} title="Open login details" type="button">
-                          <Icon n="key" />
-                        </button>
-                        {open === key ? <LoginPop accountId={accountId} itemKey={key} label={label} index={lg} canEdit={canEdit} onEdit={() => { setOpen(null); setEdit(key); }} onClose={() => setOpen(null)} /> : null}
-                      </span>
-                    ) : st === "have" && lg ? (
-                      <span className="key locked" title="Only the account team and admins can open this login">
+                    {lg && canLogins ? (
+                      <Link prefetch={false} className="key on" href={`/accounts/${accountId}?tab=logins`} title={`Open the ${label} login`} aria-label={`Open the ${label} login`}>
+                        <Icon n="key" />
+                      </Link>
+                    ) : st === "have" && !canLogins ? (
+                      <span className="key locked" title="Only this client's team and admins can open its logins">
                         <Icon n="lock" />
                       </span>
-                    ) : st === "have" && canLogins && canEdit ? (
-                      <button className="key faint" onClick={() => setEdit(key)} title="No login stored yet. Click to add it." type="button">
+                    ) : st === "have" && canSave ? (
+                      <Link prefetch={false} className="key faint" href={`/accounts/${accountId}?tab=logins&add=${encodeURIComponent(key)}`} title="No login saved yet. Click to add it." aria-label={`Add the ${label} login`}>
                         <Icon n="key" />
-                      </button>
+                      </Link>
                     ) : (
                       <span className="key off">
                         <Icon n="key" />
@@ -134,7 +130,7 @@ export function Checklist({ accountId, rows, logins, canEdit, canLogins, website
                     )}
                     {canEdit ? (
                       <span className="ckwrap" data-pop>
-                        <button className={`chip-status ${st} ${menu === key ? "open" : ""} ${pending ? "opacity-60" : ""}`} onClick={() => { setMenu(menu === key ? null : key); setOpen(null); }} title="Change status" type="button">
+                        <button className={`chip-status ${st} ${menu === key ? "open" : ""} ${pending ? "opacity-60" : ""}`} onClick={() => setMenu(menu === key ? null : key)} title="Change status" type="button">
                           {checkLabel(key, st)} <Icon n="chevron" />
                         </button>
                         {menu === key ? (
@@ -160,102 +156,20 @@ export function Checklist({ accountId, rows, logins, canEdit, canLogins, website
         })}
       </div>
 
-      {edit ? <EditModal accountId={accountId} itemKey={edit} row={byKey.get(edit)} login={loginFor(edit)} canLogins={canLogins} website={website} onClose={() => setEdit(null)} /> : null}
+      {edit ? <EditModal accountId={accountId} itemKey={edit} row={byKey.get(edit)} hasLogin={hasLogin(edit)} canLogins={canLogins} onClose={() => setEdit(null)} /> : null}
     </>
   );
 }
 
-function LoginPop({ accountId, itemKey, label, index, canEdit, onEdit, onClose }: { accountId: string; itemKey: string; label: string; index: LoginIdx; canEdit: boolean; onEdit: () => void; onClose: () => void }) {
-  const [pw, setPw] = useState<string | null>(null);
-  const [msg, setMsg] = useState("");
+function EditModal({ accountId, itemKey, row, hasLogin, canLogins, onClose }: { accountId: string; itemKey: string; row?: ChecklistRow; hasLogin: boolean; canLogins: boolean; onClose: () => void }) {
   const [busy, start] = useTransition();
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
-
-  const act = (action: Parameters<typeof revealLogin>[2]) =>
-    start(async () => {
-      try {
-        const r = await revealLogin(accountId, itemKey, action);
-        if (action === "opened the login page") {
-          const url = r.url || index.login_url;
-          if (!isHttpUrl(url)) throw new Error("That login page is not a web address (https://…). Edit it first.");
-          window.open(url, "_blank", "noopener,noreferrer");
-        }
-        if (action === "revealed the password") {
-          setPw(r.password);
-          if (timer.current) clearTimeout(timer.current);
-          timer.current = setTimeout(() => setPw(null), 20000);
-        }
-        if (action === "copied the password" || action === "copied the username") {
-          const v = action === "copied the password" ? r.password : r.username;
-          await navigator.clipboard?.writeText(v);
-          setMsg(action === "copied the password" ? "Password copied · clear your clipboard when done" : "Username copied");
-          if (action === "copied the password") setTimeout(() => navigator.clipboard?.writeText("").catch(() => {}), 30000);
-          setTimeout(() => setMsg(""), 2500);
-        }
-      } catch (e) {
-        setMsg((e as Error).message);
-      }
-    });
-
-  return (
-    <div className="login-pop" role="dialog" aria-label={`Login for ${label}`}>
-      <div className="lp-head">
-        <b>{label}</b>
-        <button className="iconbtn sm" onClick={onClose} title="Close" type="button">
-          <Icon n="x" />
-        </button>
-      </div>
-      <div className="lp-row">
-        <span className="lp-l">Login page</span>
-        <span className="lp-v" title={index.login_url}>{index.login_url.replace(/^https?:\/\//, "") || <span className="faint">No URL</span>}</span>
-        <button className="btn sm primary" disabled={busy || !index.login_url} onClick={() => act("opened the login page")} type="button">
-          <Icon n="external" /> Open
-        </button>
-      </div>
-      <div className="lp-row">
-        <span className="lp-l">Username</span>
-        <span className="lp-v mono">{index.username || <span className="faint">—</span>}</span>
-        <button className="btn sm" disabled={busy || !index.username} onClick={() => act("copied the username")} type="button">Copy</button>
-      </div>
-      <div className="lp-row">
-        <span className="lp-l">Password</span>
-        <span className="lp-v mono">{pw ?? "••••••••••••"}</span>
-        <button className="iconbtn sm" disabled={busy} onClick={() => (pw ? setPw(null) : act("revealed the password"))} title={pw ? "Hide" : "Reveal"} type="button">
-          <Icon n={pw ? "eyeOff" : "eye"} />
-        </button>
-        <button className="btn sm" disabled={busy} onClick={() => act("copied the password")} type="button">Copy</button>
-      </div>
-      <div className="lp-foot">
-        <span className="faint small">{msg || "Every open is logged"}</span>
-        {canEdit ? <button className="link small" onClick={onEdit} type="button">Edit</button> : null}
-      </div>
-    </div>
-  );
-}
-
-function EditModal({ accountId, itemKey, row, login, canLogins, website, onClose }: { accountId: string; itemKey: string; row?: ChecklistRow; login?: LoginIdx; canLogins: boolean; website: string | null; onClose: () => void }) {
-  const [busy, start] = useTransition();
-  const [show, setShow] = useState(false);
-  const [pwTouched, setPwTouched] = useState(false);
   const label = CHECKLIST_GROUPS.flatMap((g) => g.items).find((i) => i.key === itemKey)?.label ?? itemKey;
-  const site = (website ?? "").replace(/^https?:\/\/(www\.)?/, "").replace(/\/.*$/, "") || "client-site.com";
-  const gen = () => {
-    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!#%&*";
-    const arr = new Uint32Array(16);
-    crypto.getRandomValues(arr);
-    const el = document.getElementById("pw") as HTMLInputElement;
-    el.value = Array.from(arr, (v) => chars[v % chars.length]).join("");
-    setShow(true);
-    setPwTouched(true);
-  };
   return (
     <Modal title={label} onClose={onClose}>
       <form
         className="stack"
         style={{ gap: 14 }}
         action={(fd) => {
-          if (!pwTouched && login) fd.set("password_unchanged", "1");
           start(async () => {
             await saveChecklistItem(accountId, itemKey, fd);
             onClose();
@@ -270,37 +184,19 @@ function EditModal({ accountId, itemKey, row, login, canLogins, website, onClose
             ))}
           </select>
         </div>
-        {canLogins ? (
-          <>
-            <div className="eyebrow" style={{ marginTop: 6 }}>
-              Login <span className="muted" style={{ fontWeight: 400, textTransform: "none", letterSpacing: 0 }}>· stored encrypted, visible to the account team and admins</span>
-            </div>
-            <div className="field">
-              <label htmlFor="m-url">Login page URL</label>
-              <input id="m-url" name="login_url" type="url" defaultValue={login?.login_url ?? ""} placeholder={(LOGIN_URLS[itemKey] ?? "https://").replace("{site}", site)} />
-            </div>
-            <div className="form-grid" style={{ gap: 12 }}>
-              <div className="field">
-                <label htmlFor="m-user">Username / email</label>
-                <input id="m-user" name="username" defaultValue={login?.username ?? ""} autoComplete="off" />
-              </div>
-              <div className="field">
-                <label htmlFor="pw">Password</label>
-                <div className="row" style={{ gap: 6, flexWrap: "nowrap" }}>
-                  <input id="pw" name="password" type={show ? "text" : "password"} defaultValue="" placeholder={login ? "unchanged" : ""} autoComplete="new-password" style={{ flex: 1, minWidth: 0 }} onChange={() => setPwTouched(true)} />
-                  <button type="button" className="btn sm" onClick={() => setShow(!show)}>{show ? "Hide" : "Show"}</button>
-                  <button type="button" className="btn sm" onClick={gen} title="Generate a strong password">Generate</button>
-                </div>
-              </div>
-            </div>
-            {login ? <div className="faint small" style={{ margin: "-4px 0 0" }}>Login last updated {fmtDate(login.updated_at)}. Clear the URL, username and password to remove it.</div> : null}
-          </>
-        ) : (
-          <div className="banner info">
-            <Icon n="lock" />
-            <div className="small">Only the account team and admins can see or edit this item&apos;s login.</div>
+        <div className="banner info">
+          <Icon n={canLogins ? "key" : "lock"} />
+          <div className="small">
+            {canLogins ? (
+              <>
+                Logins are kept on the <Link prefetch={false} className="link" href={`/accounts/${accountId}?tab=logins${hasLogin ? "" : `&add=${encodeURIComponent(itemKey)}`}`}>Logins tab</Link>
+                {hasLogin ? ", where this item's login is saved." : ". Add this item's login there; saving it marks the item “Have it”."}
+              </>
+            ) : (
+              "Only this client's team and admins can see or edit its logins."
+            )}
           </div>
-        )}
+        </div>
         <div className="field">
           <label htmlFor="m-link">External vault link <span className="muted" style={{ fontWeight: 400 }}>(optional)</span></label>
           <input id="m-link" name="external_link" type="url" defaultValue={row?.external_link ?? ""} placeholder="https://vault…" />
@@ -308,8 +204,9 @@ function EditModal({ accountId, itemKey, row, login, canLogins, website, onClose
         </div>
         <div className="field">
           <label htmlFor="m-note">Note</label>
-          <textarea id="m-note" name="note" defaultValue={row?.note ?? ""} placeholder="Who we asked, when, anything odd about this login" />
+          <textarea id="m-note" name="note" defaultValue={row?.note ?? ""} placeholder="Who we asked, when, anything odd about this login. Never a password." />
         </div>
+        {row?.updated_at ? <div className="faint small">Last updated {fmtDate(row.updated_at)}{row.updater?.name ? ` by ${row.updater.name}` : ""}</div> : null}
         <div className="modal-f" style={{ margin: "6px -20px -20px" }}>
           <button type="button" className="btn" onClick={onClose}>Cancel</button>
           <SubmitButton className="btn primary" disabled={busy} pendingLabel="Saving…">{busy ? "Saving…" : "Save"}</SubmitButton>

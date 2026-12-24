@@ -204,13 +204,6 @@ export async function getChecklist(accountId: string) {
   return (data ?? []) as unknown as ChecklistRow[];
 }
 
-/** Which items have a stored login (never the password). */
-export async function getLoginIndex(accountId: string) {
-  const supabase = await createClient();
-  const { data } = await supabase.from("checklist_logins").select("item_key, login_url, username, updated_at").eq("account_id", accountId);
-  return (data ?? []) as { item_key: string; login_url: string; username: string; updated_at: string }[];
-}
-
 export async function listTeam() {
   const supabase = await createClient();
   const { data } = await supabase.from("profiles").select("id, name, email, role, active, username, department").order("name");
