@@ -12,6 +12,7 @@ import { backupCodesLeft, canEmailCodes, changePassword, emailEnabled, verifiedT
 import { isInternalEmail } from "@/lib/usernames";
 import { slackDmEnabled } from "@/lib/slack";
 import { NOTIFY_GROUPS, type NotifyPrefs } from "@/lib/notify-core";
+import { REMIND_HOURS, ZONES, ZONE_LABEL, hourLabel, remindAtOf, remindAtValue, type Zone } from "@/lib/reminders-core";
 import { CHANNEL_KINDS, isChannelId, kindOn, readChannelSetting } from "@/lib/channel-core";
 import { fmtDate, fmtDateTime } from "@/lib/format";
 import { MfaButtons } from "./mfa";
@@ -67,6 +68,9 @@ async function saveNotifications(formData: FormData) {
   if (!me) redirect("/login");
   const prefs: NotifyPrefs = { slack: formData.get("slack") === "1" };
   for (const g of NOTIFY_GROUPS) prefs[g.key] = formData.get(g.key) === "1";
+  const hour = Number(formData.get("remind_hour"));
+  const zone = String(formData.get("remind_zone") ?? "");
+  if (REMIND_HOURS.includes(hour) && (ZONES as readonly string[]).includes(zone)) prefs.remind_at = remindAtValue({ hour, zone: zone as Zone });
   const supabase = await createClient();
   const { error } = await supabase.from("profiles").update({ notify_prefs: prefs }).eq("id", me.id);
   if (error) redirect("/settings?error=failed");
@@ -89,6 +93,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   const bot = slackDmEnabled();
   const { data: mine } = await supabase.from("profiles").select("notify_prefs, slack_user_id").eq("id", me.id).maybeSingle();
   const prefs = (mine?.notify_prefs ?? {}) as NotifyPrefs;
+  const remindAt = remindAtOf(me.role, prefs.remind_at);
   const user = await getAuthUser();
   const factor = verifiedTotp(user);
   const [left, { data: signIns }] = await Promise.all([
@@ -152,6 +157,18 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
               {NOTIFY_GROUPS.map((g) => (
                 <Switch key={g.key} name={g.key} defaultChecked={prefs[g.key] !== false} label={g.label} hint={g.hint} />
               ))}
+              <div className="field">
+                <label htmlFor="n-hour">Daily reminders at</label>
+                <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                  <select id="n-hour" name="remind_hour" defaultValue={String(remindAt.hour)} aria-label="Hour">
+                    {REMIND_HOURS.map((h) => <option key={h} value={h}>{hourLabel(h)}</option>)}
+                  </select>
+                  <select name="remind_zone" defaultValue={remindAt.zone} aria-label="Time zone">
+                    {ZONES.map((z) => <option key={z} value={z}>{ZONE_LABEL[z]}</option>)}
+                  </select>
+                </div>
+                <span className="hint">Monday to Friday, one message with everything you need to do that day (reports to upload, late reports, access still waiting on the client). Nothing to do means no message.</span>
+              </div>
               <p className="small muted" style={{ margin: 0 }}>Password requests can&apos;t be switched off: admins always hear when Customer Success asks for a client&apos;s passwords, and the person who asked always hears the answer, in Slack when you&apos;re on it and here in the bell.</p>
               <div className="row" style={{ justifyContent: "flex-end" }}><SubmitButton className="btn primary sm" pendingLabel="Saving…">Save</SubmitButton></div>
             </div>

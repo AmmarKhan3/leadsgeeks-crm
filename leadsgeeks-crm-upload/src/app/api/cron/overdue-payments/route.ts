@@ -5,17 +5,21 @@ import { fmtDate } from "@/lib/format";
 import { notify, type Notification } from "@/lib/session";
 import { centralNow, findOverdue } from "@/lib/overdue";
 
-// Daily overdue-payment reminder (Vercel Cron, see vercel.json). Vercel calls it at 14:00 and 15:00 UTC; only
+// Overdue-payment reminder. OFF: no schedule, and the route returns early (see below). Vercel calls it at 14:00 and 15:00 UTC; only
 // the run that falls on 09:00 US Central does anything, so it follows daylight saving. Each account is reminded
 // at most once per billing cycle (payment_reminders). The CS owner and the admins get it in the inbox and on
 // Slack, without the amount. Vercel sends "Authorization: Bearer <CRON_SECRET>"; nothing runs without it.
 export const dynamic = "force-dynamic";
+const PAYMENT_REMINDERS_OFF = true;
 
 export async function GET(request: NextRequest) {
   const secret = process.env.CRON_SECRET;
   if (!secret) return NextResponse.json({ error: "CRON_SECRET is not set" }, { status: 503 });
   if (request.headers.get("authorization") !== `Bearer ${secret}`) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
+  // Payment reminders are off (owner's decision, part 3B): the schedule was removed from vercel.json, and this
+  // route sends nothing even when called by hand with CRON_SECRET. Remove these two lines to bring them back.
+  if (PAYMENT_REMINDERS_OFF) return NextResponse.json({ off: "Payment reminders are switched off" });
   const now = centralNow();
   if (now.hour !== 9 && request.nextUrl.searchParams.get("force") !== "1") return NextResponse.json({ skipped: `It is ${now.hour}:00 in US Central, not 9:00` });
 

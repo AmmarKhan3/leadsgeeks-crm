@@ -142,9 +142,13 @@ Shared channel "crm": create a channel named `crm` in Slack, invite the CRM boar
 
 Old company webhook (optional): `SLACK_WEBHOOK_URL` still posts "new account created", but only while the shared channel is not posting new accounts, so nothing is posted twice.
 
-## 6a. Daily overdue-payment reminder — needs you (1 variable)
+## 6a. Daily reminders — needs you (1 variable, then a switch)
 
-Every day at 9:00 am US Central the CRM checks for payments past their due day with nothing recorded, and reminds the CS owner and the admins once per account per month. To switch it on: Vercel → Environment Variables → add `CRON_SECRET` = any long random text (for example from your password manager's generator; 32+ characters), Production → Save → Redeploy. Vercel uses it to prove the call is its own; without it the reminder never runs.
+Monday to Friday, each person gets one message (bell, and Slack when they are on it) with what they need to do that day: reports to upload (4 days before, 1 day before, on the report day, then each working day while late), a late report (the team lead and CS owner hear once), and access waiting on the client for 3 or more days (CS owner). Admins also get a summary on Mondays. Nothing to do means no message. Default times: 12:00 pm Pakistan time for backend, 10:00 am US Eastern for everyone else; each person can change theirs in Settings → Notifications.
+
+Vercel runs `/api/cron/reminders` every hour (the Pro plan allows that); a person gets their message on the first run at or after their time. To switch it on: Vercel → Environment Variables → add `CRON_SECRET` = any long random text (32+ characters from your password manager's generator), Production → Save → Redeploy. Then in the CRM: Admin → Reminders → turn on "Send daily reminders" and Save. The same page previews who would get what today, without sending anything.
+
+Payment reminders are off and stay off, even with `CRON_SECRET` set: their schedule was removed and their route sends nothing.
 
 ## 7. Import your clients
 

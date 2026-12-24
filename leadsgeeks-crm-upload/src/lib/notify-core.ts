@@ -8,7 +8,7 @@ export const NOTIFY_GROUPS: { key: NotifyGroup; label: string; hint: string }[] 
   { key: "tags", label: "Tags and requests", hint: "You're @mentioned in a note, a request is assigned to you, or a request you made is done" },
   { key: "assignments", label: "Account assignments", hint: "You're made CS owner, team lead, backend or sales rep on an account, or an account is created by you or for you" },
   { key: "approvals", label: "Approvals", hint: "Accounts waiting for approval (admins), or your account was approved or rejected" },
-  { key: "reports", label: "Reports and payments", hint: "A monthly report is uploaded, or a payment is overdue" },
+  { key: "reports", label: "Reports and payments", hint: "A monthly report is uploaded, and your daily reminders" },
 ];
 
 /** Notification type -> settings group. Types without a group (security) stay in the in-app inbox only. */
@@ -21,6 +21,7 @@ const GROUP_OF: Record<string, NotifyGroup> = {
   approval: "approvals",
   report: "reports",
   payment: "reports",
+  reminder: "reports",
 };
 export const groupOf = (type: string): NotifyGroup | null => GROUP_OF[type] ?? null;
 
@@ -37,7 +38,7 @@ export function notificationHref(n: { type: string; account_id?: string | null }
   return n.account_id ? `/accounts/${encodeURIComponent(n.account_id)}` : "/notifications";
 }
 
-export type NotifyPrefs = Partial<Record<NotifyGroup | "slack", boolean>>;
+export type NotifyPrefs = Partial<Record<NotifyGroup | "slack", boolean>> & { remind_at?: string };
 
 /** A missing setting means on. */
 export function wantsSlack(prefs: NotifyPrefs | null | undefined, group: NotifyGroup | null, type?: string): boolean {
@@ -101,6 +102,7 @@ const EMOJI: Record<string, string> = {
   login_request: ":lock:",
   login_decision: ":key:",
   broadcast: ":mega:",
+  reminder: ":alarm_clock:",
 };
 
 export type SlackMessage = { text: string; blocks: unknown[] };
