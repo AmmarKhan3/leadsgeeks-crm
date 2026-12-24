@@ -16,6 +16,7 @@ export type AccountRow = {
   phone: string | null;
   email: string | null;
   zip: string | null;
+  website: string | null;
   approval: "approved" | "pending" | "rejected";
   approval_requested_by: string | null;
   approval_requested_at: string | null;
@@ -34,7 +35,7 @@ export type AccountRow = {
   backend: { user_id: string; specialty: string; profile: { name: string } | null }[];
 };
 
-const ACCOUNT_LIST_COLS = `id, business, industry, status, city, state, country, phone, email, zip, approval, approval_requested_by, approval_requested_at, created_at, cs_id, lead_id, sales_id, services, platform, client_since, report_due_day,
+const ACCOUNT_LIST_COLS = `id, business, industry, status, city, state, country, phone, email, zip, website, approval, approval_requested_by, approval_requested_at, created_at, cs_id, lead_id, sales_id, services, platform, client_since, report_due_day,
   cs:profiles!accounts_cs_id_fkey(name), lead:profiles!accounts_lead_id_fkey(name), requester:profiles!accounts_approval_requested_by_fkey(name),
   backend:account_backend(user_id, specialty, profile:profiles(name))`;
 
@@ -58,6 +59,9 @@ export async function listAccounts(opts: AccountFilters = {}) {
   if (opts.owner) rows = rows.filter((a) => a.cs_id === opts.owner || a.backend.some((b) => b.user_id === opts.owner));
   return rows;
 }
+
+/** Every account this person may see, once per request (the dashboard, the accounts list and their counts share it). */
+export const listVisibleAccounts = cache(() => listAccounts());
 
 /** Per-account rollups the lists and dashboard show: access progress, last report, billing status. */
 export type AccountExtras = {

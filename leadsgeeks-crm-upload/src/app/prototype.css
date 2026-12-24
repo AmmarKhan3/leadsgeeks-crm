@@ -781,3 +781,8 @@ details > summary { border-radius: var(--radius); }
     .fmenu, .ckmenu, .notif, .login-pop, .usermenu, .modal { transform: none; }
   }
 }
+
+/* ---------- dashboard: "x of y" figure and needs-attention rows by kind ---------- */
+.stat .v .of { font-size: 15px; font-weight: 500; color: var(--fg-2); letter-spacing: 0; }
+.alist .ai b .num { font-size: inherit; color: inherit; margin-right: 2px; }
+.alist .ai.bad b .num { color: var(--bad); }
