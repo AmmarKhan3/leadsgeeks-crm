@@ -138,7 +138,9 @@ settings:
 
 People are matched to Slack by their CRM email the first time they have a notification. If someone's Slack email is different: Team → pencil next to them → **Slack member ID** → **Find by email**, or paste their member ID (Slack → their profile → ⋯ → **Copy member ID**).
 
-Optional company channel: if you also want "new account created" posted to a channel, keep (or add) `SLACK_WEBHOOK_URL` (Slack → Apps → Incoming Webhooks). Without it nothing is posted to channels.
+Shared channel "crm": create a channel named `crm` in Slack, invite the CRM board app to it (`/invite @<app name>` in the channel; the app needs the `chat:write` scope it already has), then open the channel's name → About, copy the Channel ID (starts with C) and paste it in CRM → Settings → Slack → Channel id. Until it is set nothing is posted. Admins switch each kind of post on or off there. Posts never include passwords, usernames, amounts, billing, note or request text, or private notes.
+
+Old company webhook (optional): `SLACK_WEBHOOK_URL` still posts "new account created", but only while the shared channel is not posting new accounts, so nothing is posted twice.
 
 ## 6a. Daily overdue-payment reminder — needs you (1 variable)
 

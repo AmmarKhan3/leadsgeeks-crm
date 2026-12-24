@@ -1,5 +1,6 @@
 "use server";
 import * as XLSX from "xlsx";
+import { announce } from "@/lib/channel";
 import { revalidatePath } from "next/cache";
 import { randomUUID } from "node:crypto";
 import { cleanUrl } from "@/lib/urls";
@@ -115,6 +116,11 @@ export async function importClients(_prev: ImportResult | null, formData: FormDa
     }
   }
   // the lists and dashboard the browser kept for a moment must show the imported accounts
-  if (result.created.length) revalidatePath("/", "layout");
+  if (result.created.length) {
+    revalidatePath("/", "layout");
+    // one summary line for the whole import, not one per account
+    const n = result.created.length;
+    announce({ kind: "summary", source: "account_created", text: `:inbox_tray: ${me.name} imported ${n} account${n === 1 ? "" : "s"} from a spreadsheet` });
+  }
   return result;
 }

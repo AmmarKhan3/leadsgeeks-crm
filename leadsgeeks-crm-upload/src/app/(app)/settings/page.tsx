@@ -12,6 +12,7 @@ import { backupCodesLeft, canEmailCodes, changePassword, emailEnabled, verifiedT
 import { isInternalEmail } from "@/lib/usernames";
 import { slackDmEnabled } from "@/lib/slack";
 import { NOTIFY_GROUPS, type NotifyPrefs } from "@/lib/notify-core";
+import { CHANNEL_KINDS, isChannelId, kindOn, readChannelSetting } from "@/lib/channel-core";
 import { fmtDate, fmtDateTime } from "@/lib/format";
 import { MfaButtons } from "./mfa";
 
@@ -21,6 +22,8 @@ const MSGS: Record<string, string> = { saved: "Saved", email: "Your new email ad
 const ERRORS: Record<string, string> = {
   short: "Password needs at least 10 characters.",
   failed: "That password could not be saved. Try a longer or different one.",
+  channel: "That is not a Slack channel id. It starts with C (or G) and has 9 to 21 letters and digits, like C0123456789.",
+  slack: "The Slack settings could not be saved. Try again.",
 };
 
 async function saveProfile(formData: FormData) {
@@ -47,7 +50,13 @@ async function saveSlack(formData: FormData) {
   const me = await getProfile();
   if (!me || me.role !== "admin") redirect("/settings");
   const supabase = await createClient();
-  await supabase.from("app_settings").upsert({ key: "slack", value: { channel: String(formData.get("channel") ?? ""), enabled: formData.get("enabled") === "1" }, updated_by: me.id, updated_at: new Date().toISOString() });
+  // admins only, checked again in the database (set_app_setting)
+  const channelId = String(formData.get("channel_id") ?? "").trim().toUpperCase();
+  if (channelId && !isChannelId(channelId)) redirect("/settings?error=channel");
+  const kinds = Object.fromEntries(CHANNEL_KINDS.map((k) => [k.key, formData.get(`k_${k.key}`) === "1"]));
+  const a = await supabase.rpc("set_app_setting", { p_key: "crm_channel", p_value: { channel_id: channelId, kinds } });
+  const b = await supabase.rpc("set_app_setting", { p_key: "slack", p_value: { enabled: formData.get("enabled") === "1" } });
+  if (a.error || b.error) redirect("/settings?error=slack");
   revalidatePath("/", "layout");
   redirect("/settings?msg=saved");
 }
@@ -70,8 +79,12 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   const me = (await getProfile())!;
   const p = perms(me.role);
   const supabase = await createClient();
-  const { data: slack } = await supabase.from("app_settings").select("value").eq("key", "slack").maybeSingle();
-  const sv = (slack?.value ?? {}) as { channel?: string; enabled?: boolean };
+  const [{ data: slack }, { data: chan }] = await Promise.all([
+    supabase.from("app_settings").select("value").eq("key", "slack").maybeSingle(),
+    supabase.from("app_settings").select("value").eq("key", "crm_channel").maybeSingle(),
+  ]);
+  const sv = (slack?.value ?? {}) as { enabled?: boolean };
+  const cv = readChannelSetting(chan?.value);
   const hook = !!process.env.SLACK_WEBHOOK_URL;
   const bot = slackDmEnabled();
   const { data: mine } = await supabase.from("profiles").select("notify_prefs, slack_user_id").eq("id", me.id).maybeSingle();
@@ -169,13 +182,25 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
                   <input type="text" value={bot ? "Set in Vercel · SLACK_BOT_TOKEN ••••••••" : "Not set"} disabled />
                   <span className="hint">Each person gets their own notifications as a private Slack message. People are matched by their email; fix a mismatch on Team → pencil → Slack member ID. See SETUP.md to connect.</span>
                 </div>
-                <div className="eyebrow">Company channel (optional)</div>
+                <div className="eyebrow">Shared channel “crm”</div>
+                <div className="field">
+                  <label htmlFor="s-chan">Channel id</label>
+                  <input type="text" id="s-chan" name="channel_id" defaultValue={cv.channel_id} placeholder="C0123456789" autoComplete="off" spellCheck={false} />
+                  <span className="hint">Create the channel in Slack, invite the CRM board app to it, then paste its id here (channel name → About → Channel ID). Until it is set, nothing is posted. Posts never include passwords, usernames, amounts, billing, note text or private notes.</span>
+                </div>
+                {cv.channel_id ? <Pill tone={bot ? "ok" : "warn"} plain>{bot ? "Posting to the channel" : "Channel set, but the bot is not connected"}</Pill> : <Pill tone="muted" plain>Channel not set: nothing is posted</Pill>}
+                <fieldset className="stack" style={{ gap: 10, border: 0, padding: 0, margin: 0 }}>
+                  <legend className="small muted" style={{ marginBottom: 6 }}>What the channel hears</legend>
+                  {CHANNEL_KINDS.map((k) => (
+                    <Switch key={k.key} name={`k_${k.key}`} defaultChecked={kindOn(cv, k.key)} label={k.label} />
+                  ))}
+                </fieldset>
+                <div className="eyebrow">Old company webhook</div>
                 <div className="field">
                   <label>Incoming webhook</label>
                   <input type="text" value={hook ? "Set in Vercel · SLACK_WEBHOOK_URL ••••••••" : "Not set (off)"} disabled />
                 </div>
-                <div className="field"><label htmlFor="s-chan">Channel</label><input type="text" id="s-chan" name="channel" defaultValue={sv.channel ?? "#client-updates"} /></div>
-                <Switch name="enabled" defaultChecked={sv.enabled ?? true} label="Post new accounts to the company channel" hint="Only “new account created”; everything else goes to people privately" />
+                <Switch name="enabled" defaultChecked={sv.enabled ?? true} label="Post new accounts to the webhook" hint="Only “new account created”, and only while the shared channel above is not posting new accounts, so nothing is posted twice" />
                 <div className="row" style={{ justifyContent: "flex-end" }}><SubmitButton className="btn primary sm" pendingLabel="Saving…">Save</SubmitButton></div>
               </div>
             </form>

@@ -8,6 +8,7 @@ import { cleanUrl } from "@/lib/urls";
 import { cleanAddress } from "@/lib/address";
 import { CHECKLIST_ITEMS, neededItems, type CheckStatus } from "@/lib/constants";
 import { postCompanyChannel } from "@/lib/slack";
+import { announce, channelPostsNewAccounts } from "@/lib/channel";
 import { slackEscape } from "@/lib/notify-core";
 
 export async function createAccount(formData: FormData) {
@@ -80,7 +81,9 @@ export async function createAccount(formData: FormData) {
   const assigned = assignmentNotes(me, business, a.id, { cs: cs_id, lead: lead_id, sales: s("sales_id") || null, backend: backendRows }, true);
   if (me.role === "cs") assigned.forEach((n) => { if (n.user_id === lead_id) n.text += ". Assign the backend team."; });
   await notify([...toNotify, ...assigned]);
-  await postCompanyChannel(`:new: ${me.name} created *${slackEscape(business)}*${approved ? "" : " (waiting for admin approval)"}`, a.id);
+  // the shared channel posts it when it is set up; then the old webhook stays quiet, so it is never posted twice
+  if (await channelPostsNewAccounts()) announce({ kind: "account_created", who: me.name, business, pending: !approved }, a.id);
+  else await postCompanyChannel(`:new: ${me.name} created *${slackEscape(business)}*${approved ? "" : " (waiting for admin approval)"}`, a.id);
 
   // the lists, dashboard and sidebar count the browser kept for a moment must show the new account
   revalidatePath("/", "layout");

@@ -7,6 +7,9 @@ import { findMentions } from "@/lib/notify-core";
 import { fmtDate } from "@/lib/format";
 import { notify, requireMember, assignmentNotes, type Notification } from "@/lib/session";
 import { cleanUrl } from "@/lib/urls";
+import { announce } from "@/lib/channel";
+
+const nameOf = async (id: string | null | undefined) => (id ? ((await createAdminClient().from("profiles").select("name").eq("id", id).maybeSingle()).data?.name as string | undefined) ?? null : null);
 
 async function teamFor(accountId: string) {
   const supabase = await createClient();
@@ -86,6 +89,8 @@ export async function addNote(accountId: string, formData: FormData) {
       tagged.forEach((user_id) => out.push({ user_id, type: "mention", text: `${me.name} mentioned you in ${kind === "request" ? "a request" : "a note"} on ${team.business}`, account_id: accountId }));
     }
     await notify(out);
+    // the shared channel hears who asked whom, never the text; private notes and requests are never posted
+    if (kind === "request" && !is_private) announce({ kind: "request_sent", who: me.name, business: team.business, to: await nameOf(assignee) }, accountId);
   }
   revalidatePath(`/accounts/${accountId}`);
 }
@@ -94,12 +99,16 @@ export async function setRequestDone(accountId: string, noteId: string, done: bo
   const supabase = await createClient();
   const me = await getProfile();
   if (!me || me.role === "sales") throw new Error("Not allowed");
-  const { data: note } = await supabase.from("notes").select("author, kind, status").eq("id", noteId).eq("account_id", accountId).maybeSingle();
+  const { data: note } = await supabase.from("notes").select("author, kind, status, is_private").eq("id", noteId).eq("account_id", accountId).maybeSingle();
   const { error } = await supabase.from("notes").update({ status: done ? "done" : "open", done_at: done ? new Date().toISOString() : null }).eq("id", noteId);
   if (error) throw new Error(error.message);
   if (done && note?.kind === "request" && note.status !== "done" && note.author !== me.id) {
     const team = await teamFor(accountId);
     await notify({ user_id: note.author, type: "request_done", text: `${me.name} marked your request on ${team?.business ?? "an account"} as done`, account_id: accountId });
+  }
+  if (done && note?.kind === "request" && note.status !== "done" && !note.is_private) {
+    const team = await teamFor(accountId);
+    if (team) announce({ kind: "request_done", who: me.name, business: team.business, author: await nameOf(note.author) }, accountId);
   }
   revalidatePath(`/accounts/${accountId}`);
 }
@@ -117,7 +126,12 @@ export async function setStatus(accountId: string, status: string) {
   const { data: cur } = await supabase.from("accounts").select("status").eq("id", accountId).single();
   const { error } = await supabase.from("accounts").update({ status }).eq("id", accountId);
   if (error) throw new Error(error.message);
-  if (cur && cur.status !== status) await logChange(accountId, "Status", "Status changed", cur.status, status);
+  if (cur && cur.status !== status) {
+    await logChange(accountId, "Status", "Status changed", cur.status, status);
+    const team = await teamFor(accountId);
+    // changes to or from "Past due" are billing events and are not posted (see channel-core)
+    if (team) announce({ kind: "status_changed", who: me.name, business: team.business, from: cur.status, to: status }, accountId);
+  }
   revalidatePath(`/accounts/${accountId}`);
 }
 
@@ -129,6 +143,7 @@ export async function decideApproval(accountId: string, approve: boolean, reason
   const { error } = await supabase.from("accounts").update({ approval: approve ? "approved" : "rejected", approval_decided_by: me.id, approval_decided_at: new Date().toISOString(), approval_reason: approve ? null : reason }).eq("id", accountId);
   if (error) throw new Error(error.message);
   await logChange(accountId, "Approval", approve ? "Approved" : "Rejected", "", approve ? "" : reason);
+  if (a) announce({ kind: approve ? "account_approved" : "account_rejected", who: me.name, business: a.business }, accountId); // never the reason
   if (a?.approval_requested_by && a.approval_requested_by !== me.id) await notify({ user_id: a.approval_requested_by, type: "approval", text: `${me.name} ${approve ? "approved" : "rejected"} ${a.business}${reason ? `: ${reason}` : ""}`, account_id: accountId });
   revalidatePath(`/accounts/${accountId}`);
   revalidatePath("/dashboard");
@@ -173,6 +188,12 @@ export async function saveTeam(accountId: string, formData: FormData) {
   await logChange(accountId, "Team", "Team updated", "", rows.length ? `${rows.length} backend assignment${rows.length === 1 ? "" : "s"}` : "no backend");
   const oldBackend = (before?.backend as unknown as { user_id: string; specialty: string }[] | undefined) ?? [];
   const business = before?.business ?? "an account";
+  const sig = (l: { user_id: string; specialty: string }[]) => l.map((r) => `${r.user_id}/${r.specialty}`).sort().join(",");
+  if (sig(oldBackend) !== sig(rows)) {
+    const { data: ppl } = rows.length ? await createAdminClient().from("profiles").select("id, name").in("id", rows.map((r) => r.user_id)) : { data: [] };
+    const nm = new Map((ppl ?? []).map((p) => [p.id as string, p.name as string]));
+    announce({ kind: "team_changed", who: me.name, business, backend: rows.map((r) => `${nm.get(r.user_id) ?? "someone"} (${r.specialty})`) }, accountId);
+  }
   await notify(
     assignmentNotes(me, business, accountId, {
       cs: cs_id !== before?.cs_id ? cs_id : null,
@@ -257,6 +278,7 @@ export async function finishReportUpload(accountId: string, month: string, fileN
   if (error) throw new Error(error.message);
   await logChange(accountId, "Reports", `Report uploaded`, "", month);
   if (team.cs_id && team.cs_id !== me.id) await notify({ user_id: team.cs_id, type: "report", text: `${me.name} uploaded the ${month} report for ${team.business}`, account_id: accountId });
+  announce({ kind: "report_uploaded", who: me.name, business: team.business, month }, accountId);
   revalidatePath(`/accounts/${accountId}`);
 }
 

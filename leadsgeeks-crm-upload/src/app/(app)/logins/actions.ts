@@ -3,6 +3,7 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { notify, requireAdmin, requireMember, type Notification } from "@/lib/session";
+import { announce } from "@/lib/channel";
 import { vaultDecrypt, vaultEnabled, vaultEncrypt, VAULT_OFF_MESSAGE } from "@/lib/crypto";
 import { cleanUrl } from "@/lib/urls";
 import { decisionText, isLoginType, requestText, type LoginType } from "@/lib/vault-core";
@@ -158,6 +159,7 @@ export async function askForPasswords(accountId: string, reason: string): Promis
       const business = await businessOf(accountId);
       const text = requestText(me.name, business, reason);
       await notify((await activeAdmins()).filter((a) => a.id !== me.id).map((a): Notification => ({ user_id: a.id, type: "login_request", text, account_id: accountId })));
+      announce({ kind: "password_request", who: me.name, business }, accountId); // who and which client, never the reason
     } catch {
       // the request stands even if telling the admins failed
     }
@@ -177,7 +179,7 @@ export async function decideRequest(requestId: string, approve: boolean): Promis
     const r = data as { status: string; already: boolean };
     const { data: req } = await createAdminClient()
       .from("login_requests")
-      .select("account_id, requested_by, reason, decider:profiles!login_requests_decided_by_fkey(name)")
+      .select("account_id, requested_by, reason, decider:profiles!login_requests_decided_by_fkey(name), requester:profiles!login_requests_requested_by_fkey(name)")
       .eq("id", requestId)
       .maybeSingle();
     if (r.already) {
@@ -190,6 +192,8 @@ export async function decideRequest(requestId: string, approve: boolean): Promis
         const business = await businessOf(req.account_id as string);
         const text = decisionText(me.name, business, String(req.reason), approve);
         await notify({ user_id: req.requested_by as string, type: "login_decision", text, account_id: req.account_id as string });
+        const requester = (req.requester as unknown as { name: string } | null)?.name ?? "Someone";
+        announce({ kind: "password_decision", who: me.name, business, requester, approved: approve }, req.account_id as string);
       } catch {
         // the decision stands even if telling the person failed
       }
