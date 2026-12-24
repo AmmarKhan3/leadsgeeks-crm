@@ -27,6 +27,9 @@ import { Checklist } from "./checklist";
 import { ReassignButton, ReportLink, UploadReportButton, EditBillingButton, LogPaymentButton, AddUpsellButton, Confirm } from "./widgets";
 import { addNote, decideApproval, resubmit, setRequestDone, setStatus, togglePin } from "./actions";
 import { STATUSES } from "@/lib/constants";
+import { canSeeAccount, type TagPerson } from "@/lib/mentions-core";
+import { Tagged, asTagPeople } from "@/components/tagged";
+import { NoteComposer } from "./note-composer";
 
 type Tab = "overview" | "checklist" | "logins" | "reports" | "billing" | "notes" | "timeline";
 type SP = { tab?: Tab | "changes"; edit?: string; f?: string; view?: string; area?: string; add?: string; tl?: string };
@@ -453,7 +456,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
     );
   }
 
-  async function Notes({ a, me, canAdd, filter, view, team }: { a: Account; me: { id: string; name: string; role: Role }; canAdd: boolean; filter: string; view: string; team: { id: string; name: string; role: Role; active: boolean }[] }) {
+  async function Notes({ a, me, canAdd, filter, view, team }: { a: Account; me: { id: string; name: string; role: Role }; canAdd: boolean; filter: string; view: string; team: { id: string; name: string; username?: string | null; role: Role; active: boolean }[] }) {
     const { data: notes } = await supabase.from("notes").select("*, author_p:profiles!notes_author_fkey(name, role), assignee_p:profiles!notes_assignee_fkey(name, role)").eq("account_id", a.id).order("created_at", { ascending: false });
     type N = NonNullable<typeof notes>[number] & { author_p: { name: string; role: Role } | null; assignee_p: { name: string; role: Role } | null };
     const all = (notes ?? []) as N[];
@@ -465,6 +468,8 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
     const pinnedNotes = filter === "open" || filter === "mine" ? [] : shared.filter((n) => n.kind !== "request" && n.pinned);
     const history = shared.filter((n) => !(n.kind === "request" && n.status === "open") && !(n.kind !== "request" && n.pinned)).filter((n) => filter === "all" || (filter === "notes" && n.kind !== "request") || (filter === "mine" && n.kind === "request" && (n.assignee === me.id || n.author === me.id)));
     const people = team.filter((u) => u.active && u.id !== me.id && (u.id === a.cs_id || u.id === a.lead_id || u.id === a.sales_id || a.backend.some((b) => b.user_id === u.id) || u.role === "admin" || u.role === "lead"));
+    // everyone, with whether they can open this client: the list while typing, warnings and highlighting
+    const tagPeople: TagPerson[] = team.map((u) => ({ id: u.id, name: u.name, username: u.username ?? null, role: u.role, active: u.active, canSee: canSeeAccount(u, a) }));
     const roleOf = (id: string) => (id === a.cs_id ? "CS owner" : a.backend.filter((b) => b.user_id === id).map((b) => b.specialty).join("/") || ROLES[team.find((u) => u.id === id)?.role ?? "cs"].label);
     const href = (q: Record<string, string>) => `/accounts/${a.id}?tab=notes&${new URLSearchParams({ view, f: filter, ...q }).toString()}`;
 
@@ -479,7 +484,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
         return (
           <div key={r.id} className="req done collapsed">
             <Icon n="check" />
-            <span className="txt"><b>{r.author_p?.name.split(" ")[0]} → {r.assignee_p?.name.split(" ")[0] ?? "anyone"}</b> · {r.body}</span>
+            <span className="txt"><b>{r.author_p?.name.split(" ")[0]} → {r.assignee_p?.name.split(" ")[0] ?? "anyone"}</b> · <Tagged text={r.body} people={tagPeople} /></span>
             <span className="faint small nowrap">done {fmtDate(r.done_at)}</span>
             {canAdd ? <form action={setRequestDone.bind(null, a.id, r.id, false)}><SubmitButton className="btn sm ghost" title="Reopen">Reopen</SubmitButton></form> : null}
           </div>
@@ -493,7 +498,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
             <span className="faint small">{fmtDate(r.created_at)}</span>
             {due ? <span className={`due ${due.cls}`}>{due.label}</span> : null}
           </div>
-          <div className="txt">{r.body}</div>
+          <div className="txt"><Tagged text={r.body} people={tagPeople} /></div>
           <div className="foot">
             {canAdd ? <form action={setRequestDone.bind(null, a.id, r.id, true)}><SubmitButton className={`btn sm ${r.assignee === me.id ? "primary" : ""}`}><Icon n="check" /> Mark done</SubmitButton></form> : null}
             <span className="faint small">{r.assignee === me.id ? "Assigned to you" : `Waiting on ${r.assignee_p?.name.split(" ")[0] ?? "anyone"}`}</span>
@@ -511,7 +516,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
             <time>{fmtDate(n.created_at)}</time>
             {n.kind === "request" ? <span className="faint small">· request</span> : canAdd ? <form action={togglePin.bind(null, a.id, n.id, !n.pinned)}><SubmitButton className={`link small pinlink ${n.pinned ? "on" : ""}`} title={n.pinned ? "Unpin" : "Pin to the top"}><Icon n="pin" /> {n.pinned ? "Unpin" : "Pin"}</SubmitButton></form> : null}
           </div>
-          {n.kind === "request" ? reqCard(n) : <p style={{ whiteSpace: "pre-wrap" }}>{n.body}</p>}
+          {n.kind === "request" ? reqCard(n) : <p style={{ whiteSpace: "pre-wrap" }}><Tagged text={n.body} people={tagPeople} /></p>}
         </div>
       </div>
     );
@@ -559,32 +564,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
       <div className="card">
         {viewSwitch}
         {canAdd ? (
-          <form action={addNote.bind(null, a.id)} className="composer2">
-            <Avatar name={me.name} role={me.role} />
-            <div className="body">
-              <div className="modeseg" role="radiogroup">
-                <label style={{ cursor: "pointer" }}><input type="radio" name="kind" value="note" defaultChecked hidden /><Icon n="message" /> Note</label>
-                <label style={{ cursor: "pointer" }}><input type="radio" name="kind" value="request" hidden /><Icon n="check" /> Request</label>
-              </div>
-              <div className="reqfields">
-                <div className="field">
-                  <label htmlFor="c-to">Assign to (for requests)</label>
-                  <select id="c-to" name="assignee" defaultValue="">
-                    <option value="">—</option>
-                    {people.map((u) => (
-                      <option key={u.id} value={u.id}>{u.name} · {roleOf(u.id)}</option>
-                    ))}
-                  </select>
-                </div>
-                <div className="field">
-                  <label htmlFor="c-due">Due (optional)</label>
-                  <input type="date" id="c-due" name="due_on" />
-                </div>
-              </div>
-              <div className="textwrap"><textarea id="c-text" name="body" aria-label="Note or request" required placeholder="Add a note for the team (@name to tag someone), or describe what you need and pick who should do it." /></div>
-              <div className="row"><SubmitButton className="btn primary sm" pendingLabel="Posting…">Post</SubmitButton><span className="faint small">Visible to everyone on this account. Type @ and a name (like @Sara Ali) to tag someone; they get a notification.</span></div>
-            </div>
-          </form>
+          <NoteComposer accountId={a.id} me={me} people={tagPeople} assignable={people.map((u) => ({ id: u.id, label: `${u.name} · ${roleOf(u.id)}` }))} />
         ) : null}
         <div className="filt">
           {([["all", "All"], ["open", "Open requests"], ["mine", "My requests"], ["notes", "Notes"]] as const).map(([k, l]) => (
@@ -610,7 +590,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
   }
 
   async function TimelineTab({ a, filter }: { a: Account; filter: TimelineFilter }) {
-    const first = await timelinePage(me, a, filter, null);
+    const [first, people] = await Promise.all([timelinePage(me, a, filter, null), p.reassign ? team : listTeam()]);
     return (
       <div className="card">
         <div className="card-h">
@@ -623,7 +603,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
           ))}
         </div>
         {first.items.length ? (
-          <Timeline key={filter} accountId={a.id} filter={filter} initial={first} />
+          <Timeline key={filter} accountId={a.id} filter={filter} initial={first} people={asTagPeople(people)} />
         ) : (
           <Empty icon="file" title="Nothing here yet" text="Changes, reports, shared notes and requests on this client will show up here." />
         )}

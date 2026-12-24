@@ -26,7 +26,8 @@ export async function sendSlackDMs(rows: DmRow[]): Promise<SlackOutcome[]> {
       const recipient = byId.get(n.user_id);
       return recipient ? [{ recipient, notification: n }] : [];
     });
-    return await deliverSlack(items, {
+    logSlackOutcomes(rows.filter((n) => !byId.has(n.user_id)).map((n) => ({ user_id: n.user_id, type: n.type, status: "skipped", why: "no_profile" })));
+    const outcomes = await deliverSlack(items, {
       token,
       appUrl: appUrl(),
       fetch,
@@ -35,8 +36,22 @@ export async function sendSlackDMs(rows: DmRow[]): Promise<SlackOutcome[]> {
         await admin.from("profiles").update({ slack_user_id: slackId, slack_checked_at: new Date().toISOString() }).eq("id", id);
       },
     });
+    logSlackOutcomes(outcomes);
+    return outcomes;
   } catch {
+    logSlackOutcomes(rows.map((r) => ({ user_id: r.user_id, type: r.type, status: "failed", why: "batch_error" })));
     return []; // Slack (or the lookup) failing must never break the action that triggered it
+  }
+}
+
+/**
+ * Writes one log line for each direct message that was not sent: the person's id, the notification type, the
+ * status and Slack's reason. Never the message text, names, emails or tokens.
+ */
+export function logSlackOutcomes(outcomes: SlackOutcome[]) {
+  for (const o of outcomes) {
+    if (o.status === "sent") continue;
+    console.warn(JSON.stringify({ event: "slack_dm", user_id: o.user_id, type: o.type ?? null, status: o.status, reason: (o.why ?? "").replace(/[^\w.:-]/g, "_").slice(0, 60) || null }));
   }
 }
 

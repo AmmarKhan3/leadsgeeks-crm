@@ -5,7 +5,8 @@ import { Sk, SkCard, SkStats, SkTable } from "@/components/skeleton";
 import { SubmitButton } from "@/components/submit-button";
 import { getProfile, createClient } from "@/lib/supabase/server";
 import { perms } from "@/lib/perms";
-import { listVisibleAccounts, loadExtras, computeExtras } from "@/lib/data";
+import { listVisibleAccounts, loadExtras, computeExtras, listTeam } from "@/lib/data";
+import { Tagged, asTagPeople } from "@/components/tagged";
 import { businessToday, prevMonth } from "@/lib/schedule";
 import { firstName, fmtDate, monthLabel, daysUntil } from "@/lib/format";
 import { attentionRows } from "@/lib/attention-core";
@@ -36,8 +37,11 @@ const loadCore = cache(async (me: Profile) => {
 });
 const loadSide = cache(async () => {
   const supabase = await createClient();
-  const { data: notes } = await supabase.from("notes").select("id, account_id, body, kind, status, created_at, author:profiles!notes_author_fkey(name, role), account:accounts(business)").eq("is_private", false).order("created_at", { ascending: false }).limit(4);
-  return { notes };
+  const [{ data: notes }, team] = await Promise.all([
+    supabase.from("notes").select("id, account_id, body, kind, status, created_at, author:profiles!notes_author_fkey(name, role), account:accounts(business)").eq("is_private", false).order("created_at", { ascending: false }).limit(4),
+    listTeam(),
+  ]);
+  return { notes, tagPeople: asTagPeople(team) };
 });
 
 const derive = cache(async (me: Profile) => {
@@ -163,7 +167,7 @@ async function Stats({ me }: { me: Profile }) {
 }
 
 async function Cards({ me }: { me: Profile }) {
-  const [{ p, accounts, extras, nm, queue, noBackend, attention }, { notes }] = await Promise.all([derive(me), loadSide()]);
+  const [{ p, accounts, extras, nm, queue, noBackend, attention }, { notes, tagPeople }] = await Promise.all([derive(me), loadSide()]);
 
   const tableRows = [...accounts].sort((x, y) => Number(!!extras.get(y.id)?.missingReport) - Number(!!extras.get(x.id)?.missingReport) || x.business.localeCompare(y.business)).slice(0, 8);
 
@@ -289,7 +293,7 @@ async function Cards({ me }: { me: Profile }) {
                       </div>
                       <p className="small">
                         {n.kind === "request" ? <span className="spec" style={{ marginRight: 4 }}>{n.status === "open" ? "request" : "done"}</span> : null}
-                        {n.body}
+                        <Tagged text={n.body} people={tagPeople} />
                       </p>
                     </div>
                   </div>

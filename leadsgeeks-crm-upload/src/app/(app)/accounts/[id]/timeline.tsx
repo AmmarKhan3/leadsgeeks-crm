@@ -4,6 +4,8 @@ import { Person, Pill } from "@/components/ui";
 import type { Role } from "@/lib/constants";
 import { groupByDay, type Cursor, type TimelineItem } from "@/lib/timeline-core";
 import { loadTimeline } from "./timeline-actions";
+import { Tagged } from "@/components/tagged";
+import type { TagPerson } from "@/lib/mentions-core";
 
 const TZ = "America/New_York";
 const dayFmt = new Intl.DateTimeFormat("en-US", { timeZone: TZ, weekday: "short", month: "short", day: "numeric", year: "numeric" });
@@ -11,7 +13,7 @@ const timeFmt = new Intl.DateTimeFormat("en-US", { timeZone: TZ, hour: "numeric"
 const TONE: Record<string, string> = { Details: "info", Contacts: "info", Status: "accent", Access: "ok", Logins: "dark", Team: "warn", Approval: "bad", Reports: "muted", Account: "muted", Notes: "info" };
 
 /** The client Timeline: newest first, grouped by day, with who and when; "Show older" loads the next page. */
-export function Timeline({ accountId, filter, initial }: { accountId: string; filter: string; initial: { items: TimelineItem[]; next: Cursor } }) {
+export function Timeline({ accountId, filter, initial, people }: { accountId: string; filter: string; initial: { items: TimelineItem[]; next: Cursor }; people: TagPerson[] }) {
   const [items, setItems] = useState(initial.items);
   const [next, setNext] = useState(initial.next);
   const [err, setErr] = useState("");
@@ -43,7 +45,7 @@ export function Timeline({ accountId, filter, initial }: { accountId: string; fi
                   {i.from || i.to ? (
                     <span className="sub">
                       {i.from ? <><s className="muted">{i.from}</s> → </> : null}
-                      <span>{i.to}</span>
+                      <span>{i.group === "notes" ? <Tagged text={i.to} people={people} /> : i.to}</span>
                     </span>
                   ) : null}
                 </span>

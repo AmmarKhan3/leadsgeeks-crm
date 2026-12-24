@@ -1,6 +1,7 @@
 // Pure notification helpers: which settings group a notification belongs to, who was @mentioned in a note,
-// what the Slack direct message looks like, and how it is delivered. No imports, no environment reads, so the
+// what the Slack direct message looks like, and how it is delivered. No environment reads or server imports, so the
 // unit tests in tests/ run these directly (with a mocked fetch) and server code wires in the real pieces.
+import { readTags, tagRecipients } from "./mentions-core.ts";
 
 export type NotifyGroup = "tags" | "assignments" | "approvals" | "reports";
 
@@ -52,37 +53,12 @@ export function wantsSlack(prefs: NotifyPrefs | null | undefined, group: NotifyG
 
 export type Mentionable = { id: string; name: string; username?: string | null };
 
-const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
 /**
- * Who is tagged in a note. A tag is "@" followed by a person's username (@sara.ali), full name (@Sara Ali) or
- * first name (@Sara, only when no one else on the list shares it). Case does not matter. Returns profile ids.
+ * Who is tagged in a note, among people who can all be notified: the same matching as readTags() in
+ * mentions-core (username, full name, or a first name nobody else shares; any case). Returns profile ids.
  */
 export function findMentions(body: string, people: Mentionable[]): string[] {
-  if (!body.includes("@")) return [];
-  const firstCount = new Map<string, number>();
-  for (const p of people) {
-    const f = p.name.trim().split(/\s+/)[0]?.toLowerCase();
-    if (f) firstCount.set(f, (firstCount.get(f) ?? 0) + 1);
-  }
-  const found = new Set<string>();
-  for (const p of people) {
-    const handles = [p.name.trim().replace(/\s+/g, " ")];
-    if (p.username) handles.push(p.username);
-    const first = p.name.trim().split(/\s+/)[0];
-    if (first && firstCount.get(first.toLowerCase()) === 1) handles.push(first);
-    for (const h of handles) {
-      if (!h) continue;
-      // "@" at the start or after a non-word character (so emails like a@sara.ali.com don't count),
-      // and the handle must end at a non-word character (so @Sara does not match @Sarah)
-      const re = new RegExp(`(^|[^\\w@.])@${esc(h).replace(/ /g, "\\s+")}(?![\\w])`, "i");
-      if (re.test(body)) {
-        found.add(p.id);
-        break;
-      }
-    }
-  }
-  return [...found];
+  return tagRecipients(readTags(body, people.map((p) => ({ ...p, active: true, canSee: true })), null));
 }
 
 // ---------------------------------------------------------------- Slack message
@@ -149,7 +125,7 @@ export type SlackDeps = {
   isUndeliverableEmail?: (email: string) => boolean;
 };
 
-export type SlackOutcome = { user_id: string; status: "sent" | "skipped" | "not_found" | "failed"; why?: string };
+export type SlackOutcome = { user_id: string; type?: string; status: "sent" | "skipped" | "not_found" | "failed"; why?: string };
 
 const RETRY_LOOKUP_MS = 24 * 3600 * 1000;
 
@@ -190,6 +166,7 @@ export async function deliverSlack(
   const out: SlackOutcome[] = [];
   const ids = new Map<string, Promise<string | null>>(); // one lookup per person per batch
   for (const { recipient: r, notification: n } of items) {
+    const before = out.length;
     try {
       if (!r.active) {
         out.push({ user_id: r.id, status: "skipped", why: "deactivated" });
@@ -217,6 +194,8 @@ export async function deliverSlack(
       out.push(post.ok ? { user_id: r.id, status: "sent" } : { user_id: r.id, status: "failed", why: post.error ?? "post failed" });
     } catch (e) {
       out.push({ user_id: r.id, status: "failed", why: (e as Error).message });
+    } finally {
+      for (let k = before; k < out.length; k++) out[k].type = n.type;
     }
   }
   return out;

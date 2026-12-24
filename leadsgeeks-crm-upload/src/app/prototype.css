@@ -786,3 +786,22 @@ details > summary { border-radius: var(--radius); }
 .stat .v .of { font-size: 15px; font-weight: 500; color: var(--fg-2); letter-spacing: 0; }
 .alist .ai b .num { font-size: inherit; color: inherit; margin-right: 2px; }
 .alist .ai.bad b .num { color: var(--bad); }
+
+/* ---------- @tags: list while typing, who will be told, warnings ---------- */
+.tag-list { list-style: none; margin: 0; left: 0; right: auto; min-width: 280px; max-width: min(420px, 100%); max-height: min(260px, 40vh); overflow: auto; transition: opacity .15s var(--ease-out), transform .15s var(--ease-out); transform-origin: bottom left; }
+@starting-style { .tag-list { opacity: 0; transform: translateY(4px) scale(.98); } }
+.tag-list li { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 6px; cursor: pointer; transition: background-color .12s ease; }
+.tag-list li.on { background: var(--surface-2); box-shadow: inset 2px 0 0 var(--accent); }
+.tag-list .tl-name { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tag-list .role { margin-left: auto; font-size: 12px; color: var(--fg-3); white-space: nowrap; }
+.tag-notes { display: flex; flex-direction: column; gap: 6px; }
+.tag-will { display: inline-flex; align-items: center; gap: 6px; color: var(--fg); font-weight: 600; }
+.tag-problem { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--warn); }
+.tag-pick { padding: 3px 9px; font-size: 12.5px; color: var(--fg); }
+.tag-done { display: inline-flex; align-items: center; gap: 5px; color: var(--ok); font-weight: 600; }
+.modeseg label:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: -2px; }
+@media (max-width: 820px) {
+  .tag-list { min-width: 0; width: 100%; max-width: none; }
+  .tag-list li { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) { @starting-style { .tag-list { transform: none; } } }

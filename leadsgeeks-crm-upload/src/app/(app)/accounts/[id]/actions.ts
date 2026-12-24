@@ -3,9 +3,9 @@ import { revalidatePath } from "next/cache";
 import { createClient, getProfile } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { CHECK_STATUS, itemLabel, type CheckStatus } from "@/lib/constants";
-import { findMentions } from "@/lib/notify-core";
+import { canSeeAccount, planNoteNotices, readTags, type TagPerson } from "@/lib/mentions-core";
 import { fmtDate } from "@/lib/format";
-import { notify, requireMember, assignmentNotes, type Notification } from "@/lib/session";
+import { notify, requireMember, assignmentNotes } from "@/lib/session";
 import { cleanUrl } from "@/lib/urls";
 import { announce } from "@/lib/channel";
 
@@ -52,12 +52,29 @@ export async function saveChecklistItem(accountId: string, itemKey: string, form
   revalidatePath(`/accounts/${accountId}`);
 }
 
+export type NoteResult = { ok: true; notified: string[]; at: number } | { ok: false; error: string; at: number };
+
+/** The team note and request box (useActionState): says who was actually notified, or why it failed. */
+export async function postNote(accountId: string, _prev: NoteResult | null, formData: FormData): Promise<NoteResult> {
+  try {
+    return { ok: true, notified: await saveNote(accountId, formData), at: Date.now() };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message || "The note could not be saved. Try again.", at: Date.now() };
+  }
+}
+
+/** Private notes (a plain form). */
 export async function addNote(accountId: string, formData: FormData) {
+  await saveNote(accountId, formData);
+}
+
+/** Saves a note or request and notifies the assignee and the people tagged in it. Returns the names notified. */
+async function saveNote(accountId: string, formData: FormData): Promise<string[]> {
   const supabase = await createClient();
   const me = await requireMember();
   if (!me || me.role === "sales") throw new Error("Not allowed");
   const body = String(formData.get("body") ?? "").trim();
-  if (!body) return;
+  if (!body) throw new Error("Write something first.");
   const kind = formData.get("kind") === "request" ? "request" : "note";
   const assignee = String(formData.get("assignee") ?? "") || null;
   const due_on = String(formData.get("due_on") ?? "") || null;
@@ -67,32 +84,31 @@ export async function addNote(accountId: string, formData: FormData) {
     assignee: kind === "request" ? assignee : null, due_on: kind === "request" ? due_on : null, status: kind === "request" ? "open" : null,
   }).select("id");
   if (error) throw new Error(error.message);
+  revalidatePath(`/accounts/${accountId}`);
   // The database skips an identical note from the same person on this account within 10 seconds (a double
   // click or a slow connection resending). Then the first copy stands and nobody is notified twice.
-  if (!saved?.length) {
-    revalidatePath(`/accounts/${accountId}`);
-    return;
-  }
-  // Who hears about it: the request's assignee, and anyone @tagged in a team note who can see the account.
-  // The note's text itself is not sent (it may hold things that should stay in the CRM).
-  const team = await teamFor(accountId);
-  if (team) {
-    const out: Notification[] = [];
-    const to = kind === "request" && assignee && assignee !== me.id ? assignee : null;
-    if (to) out.push({ user_id: to, type: "request", text: `${me.name} assigned you a request on ${team.business}${due_on ? ` (due ${fmtDate(due_on)})` : ""}`, account_id: accountId });
-    if (!is_private && body.includes("@")) {
-      const { data: people } = await createAdminClient().from("profiles").select("id, name, username, role").eq("active", true);
-      const { data: acc } = await createAdminClient().from("accounts").select("sales_id").eq("id", accountId).maybeSingle();
-      const canSee = (p: { id: string; role: string }) =>
-        p.role === "admin" || p.role === "lead" || p.id === team.cs_id || p.id === team.lead_id || p.id === acc?.sales_id || team.backend.some((b) => b.user_id === p.id);
-      const tagged = findMentions(body, (people ?? []).filter(canSee)).filter((id) => id !== me.id && id !== to);
-      tagged.forEach((user_id) => out.push({ user_id, type: "mention", text: `${me.name} mentioned you in ${kind === "request" ? "a request" : "a note"} on ${team.business}`, account_id: accountId }));
-    }
-    await notify(out);
-    // the shared channel hears who asked whom, never the text; private notes and requests are never posted
-    if (kind === "request" && !is_private) announce({ kind: "request_sent", who: me.name, business: team.business, to: await nameOf(assignee) }, accountId);
-  }
-  revalidatePath(`/accounts/${accountId}`);
+  if (!saved?.length || is_private) return [];
+  // Who hears about it: the request's assignee, and anyone @tagged who can open the client (mentions-core decides,
+  // with the same matching the browser used). The note's text itself is not sent.
+  const admin = createAdminClient();
+  const [{ data: acc }, { data: people }] = await Promise.all([
+    admin.from("accounts").select("business, cs_id, lead_id, sales_id, backend:account_backend(user_id)").eq("id", accountId).maybeSingle(),
+    admin.from("profiles").select("id, name, username, role, active"),
+  ]);
+  if (!acc) return [];
+  const team = acc as unknown as { business: string; cs_id: string | null; lead_id: string | null; sales_id: string | null; backend: { user_id: string }[] };
+  const list: TagPerson[] = ((people ?? []) as { id: string; name: string; username: string | null; role: string; active: boolean }[]).map((p) => ({ ...p, canSee: canSeeAccount(p, team) }));
+  const byId = new Map(list.map((p) => [p.id, p]));
+  const a = assignee ? byId.get(assignee) : undefined;
+  const notices = planNoteNotices({
+    me, accountId, business: team.business, kind, isPrivate: is_private,
+    assignee: a && a.active && a.canSee ? a.id : null, due: due_on ? fmtDate(due_on) : null,
+    tags: readTags(body, list, me.id),
+  });
+  await notify(notices);
+  // the shared channel hears who asked whom, never the text; private notes and requests are never posted
+  if (kind === "request") announce({ kind: "request_sent", who: me.name, business: team.business, to: a?.name ?? null }, accountId);
+  return notices.map((n) => byId.get(n.user_id)?.name ?? "someone");
 }
 
 export async function setRequestDone(accountId: string, noteId: string, done: boolean) {
