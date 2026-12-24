@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { randomUUID } from "node:crypto";
 import { cleanUrl } from "@/lib/urls";
 import { createClient, getProfile } from "@/lib/supabase/server";
-import { CHECKLIST_ITEMS, INDUSTRIES, STATUSES, neededItems, type CheckStatus } from "@/lib/constants";
+import { CHECKLIST_ITEMS, INDUSTRIES, STATUSES, neededItems, normalizeService, type CheckStatus } from "@/lib/constants";
 import { ACCESS_COLS } from "@/lib/import-template";
 import { importAddress } from "@/lib/address";
 
@@ -56,7 +56,7 @@ export async function importClients(_prev: ImportResult | null, formData: FormDa
       const status = STATUSES.find((x) => x.toLowerCase() === get(r, "Status *").toLowerCase()) ?? "Signed";
       // Country is optional (older sheets have no such column): blank means the United States
       const address = importAddress(get(r, "Country"), get(r, "State *"), get(r, "ZIP *"));
-      const services = get(r, "Services (comma separated) *").split(",").map((x) => x.trim()).filter(Boolean);
+      const services = get(r, "Services (comma separated) *").split(",").map((x) => normalizeService(x.trim())).filter(Boolean);
       const platform = get(r, "Platform *") || "WordPress";
       const cs_id = byName(get(r, "CS owner *")), lead_id = byName(get(r, "Team lead *")), sales_id = byName(get(r, "Sales rep"));
       if (get(r, "CS owner *") && !cs_id) throw new Error(`CS owner "${get(r, "CS owner *")}" is not a team member yet (invite them first)`);

@@ -1,7 +1,7 @@
 "use client";
 import { useRef, useState, useTransition } from "react";
 import Link from "next/link";
-import { INDUSTRY_GROUPS, INDUSTRIES, SERVICES, PLATFORMS, STATUSES, STATUS_HELP, CHECKLIST_GROUPS, ACCESS_NEEDS, neededItems, SETUP_KEYS } from "@/lib/constants";
+import { INDUSTRY_GROUPS, INDUSTRIES, SERVICES, PLATFORMS, STATUSES, STATUS_HELP, CHECKLIST_GROUPS, ACCESS_NEEDS, neededItems, SETUP_KEYS, serviceLabel } from "@/lib/constants";
 import type { Profile } from "@/lib/supabase/server";
 import { Icon } from "@/components/icons";
 import { AddressFields } from "@/components/address-fields";
@@ -146,7 +146,7 @@ export function NewAccountForm({ me, team }: { me: Profile; team: Profile[] }) {
                   return (
                     <button type="button" key={s} className={`ck ${on ? "on" : ""}`} onClick={() => setServices(on ? services.filter((x) => x !== s) : [...services, s])}>
                       <span className="box"><Icon n="check" /></span>
-                      <b>{s}</b>
+                      <b>{serviceLabel(s)}</b>
                       <span className="need">{n ? `needs ${n} access` : ""}</span>
                     </button>
                   );

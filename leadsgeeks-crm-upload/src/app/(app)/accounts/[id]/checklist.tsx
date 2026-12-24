@@ -2,11 +2,11 @@
 import Link from "next/link";
 import { SubmitButton } from "@/components/submit-button";
 import { useEffect, useState, useTransition } from "react";
-import { CHECKLIST_GROUPS, CHECK_ORDER, checkLabel, checkHelp, type CheckStatus } from "@/lib/constants";
+import { CHECKLIST_GROUPS, CHECK_ORDER, CHATBOT_ORDER, CHATBOT_STATES, accessRollup, chatbotState, checkLabel, checkHelp, countsAsAccess, needsLogin, waitingOnClient, SETUP_KEYS, type ChatbotState, type CheckStatus } from "@/lib/constants";
 import { fmtDate } from "@/lib/format";
 import { Icon } from "@/components/icons";
 import { Modal } from "@/components/modal";
-import { saveChecklistItem, setChecklistStatus } from "./actions";
+import { saveChecklistItem, setChatbotStatus, setChecklistStatus } from "./actions";
 import type { ChecklistRow } from "@/lib/data";
 
 // Logins live in the logins vault (the client's Logins tab). The key icon here opens that tab: on the saved login
@@ -31,9 +31,26 @@ export function Checklist({ accountId, rows, linked, loginCount, canEdit, canLog
     return () => document.removeEventListener("click", h);
   }, []);
 
-  const relevant = rows.filter((r) => r.status !== "none");
-  const have = relevant.filter((r) => r.status === "have").length;
-  const pct = relevant.length ? Math.round((have / relevant.length) * 100) : 0;
+  // the AI chatbot switch shows a choice at once; it goes back if saving fails
+  const [bot, setBot] = useState<{ state: ChatbotState; error: string } | null>(null);
+  const [botBusy, startBot] = useTransition();
+  const botSaved = chatbotState(byKey.get("chatbot")?.status);
+  const botState = bot?.state ?? botSaved;
+  const chooseBot = (choice: ChatbotState) => {
+    if (choice === botState || botBusy) return;
+    const back = botState;
+    setBot({ state: choice, error: "" });
+    startBot(async () => {
+      const res = await setChatbotStatus(accountId, choice).catch(() => ({ ok: false as const, error: "The AI chatbot status wasn't saved. Check your connection and try again." }));
+      setBot(res.ok ? null : { state: back, error: res.error });
+    });
+  };
+
+  // setup items (the AI chatbot among them) count only once set up: accessRollup in constants
+  const roll = accessRollup(rows);
+  const have = roll.have;
+  const pct = roll.total ? Math.round((have / roll.total) * 100) : 0;
+  const notNeeded = rows.filter((r) => r.status === "none").length;
 
   return (
     <>
@@ -44,20 +61,20 @@ export function Checklist({ accountId, rows, linked, loginCount, canEdit, canLog
           </div>
           <div style={{ flex: 1, minWidth: 220 }}>
             <b>
-              {have} of {relevant.length} accesses in hand
+              {have} of {roll.total} accesses in hand
             </b>
             {canLogins ? <Link prefetch={false} href={`/accounts/${accountId}?tab=logins`} className="link small" style={{ marginLeft: 8 }}>{loginCount} logins saved</Link> : null}
             <div className="muted small">
               {[
-                relevant.filter((r) => r.status === "requested").length ? `${relevant.filter((r) => r.status === "requested").length} waiting on the client` : "",
-                relevant.filter((r) => r.status === "pending").length ? `${relevant.filter((r) => r.status === "pending").length} pending` : "",
-                relevant.filter((r) => r.status === "denied").length ? `${relevant.filter((r) => r.status === "denied").length} denied` : "",
-                relevant.filter((r) => r.status === "removed").length ? `${relevant.filter((r) => r.status === "removed").length} removed` : "",
+                roll.requested ? `${roll.requested} waiting on the client` : "",
+                roll.pending ? `${roll.pending} pending` : "",
+                roll.denied ? `${roll.denied} denied` : "",
+                roll.removed ? `${roll.removed} removed` : "",
               ]
                 .filter(Boolean)
                 .join(" · ") || "Nothing outstanding"}
               {" · "}
-              {rows.length - relevant.length} not needed
+              {notNeeded} not needed
             </div>
           </div>
           <div className="muted small" style={{ maxWidth: "38ch" }}>
@@ -73,17 +90,22 @@ export function Checklist({ accountId, rows, linked, loginCount, canEdit, canLog
       <div className="b-grid">
         {CHECKLIST_GROUPS.map((g) => {
           const items = g.items.map((it) => ({ ...it, row: byKey.get(it.key) ?? { item_key: it.key, status: "none" as CheckStatus, note: "", external_link: "", updated_at: "", updated_by: null, updater: null } }));
-          const rel = items.filter((i) => i.row.status !== "none");
+          const live = items.map((i) => (i.key === "chatbot" && bot ? { ...i, row: { ...i.row, status: (bot.state === "implemented" ? "have" : bot.state === "requested" ? "requested" : "pending") as CheckStatus } } : i));
+          const rel = live.filter((i) => countsAsAccess(i.key, i.row.status));
+          const shown = live.filter((i) => i.row.status !== "none");
           const gHave = rel.filter((i) => i.row.status === "have").length;
-          const req = rel.filter((i) => i.row.status === "requested");
-          const pen = rel.filter((i) => i.row.status === "pending");
-          const den = rel.filter((i) => ["denied", "removed"].includes(i.row.status));
+          const req = shown.filter((i) => waitingOnClient(i.key, i.row.status));
+          const asked = shown.filter((i) => SETUP_KEYS.includes(i.key) && i.row.status === "requested");
+          const pen = shown.filter((i) => i.row.status === "pending" && i.key !== "chatbot");
+          const den = shown.filter((i) => ["denied", "removed"].includes(i.row.status) && i.key !== "chatbot");
+          const short = (l: string) => l.split(" /")[0];
           const parts: string[] = [];
-          if (req.length) parts.push(`Waiting on client for ${req.map((i) => i.label.split(" /")[0]).join(", ")}`);
-          if (pen.length) parts.push(`Pending: ${pen.map((i) => i.label.split(" /")[0]).join(", ")}`);
-          if (den.length) parts.push(den.map((i) => `${i.label.split(" /")[0]} ${i.row.status}`).join(", "));
+          if (req.length) parts.push(`Waiting on client for ${req.map((i) => short(i.label)).join(", ")}`);
+          if (asked.length) parts.push(`Client asked for ${asked.map((i) => short(i.label)).join(", ")}`);
+          if (pen.length) parts.push(`${pen.every((i) => SETUP_KEYS.includes(i.key)) ? "Not set up yet" : "Pending"}: ${pen.map((i) => short(i.label)).join(", ")}`);
+          if (den.length) parts.push(den.map((i) => `${short(i.label)} ${i.row.status}`).join(", "));
           const updated = rel.map((i) => i.row.updated_at).filter(Boolean).sort().reverse()[0];
-          const foot = parts.length ? parts.join(" · ") : rel.length ? `Nothing outstanding${updated ? ` · updated ${fmtDate(updated)}` : ""}` : "Not needed for this client";
+          const foot = parts.length ? parts.join(" · ") : rel.length ? `Nothing outstanding${updated ? ` · updated ${fmtDate(updated)}` : ""}` : shown.length ? "Nothing set up yet" : "Not needed for this client";
           return (
             <div key={g.key} className={`b-card ${req.length ? "has-req" : ""}`}>
               <h4>
@@ -98,6 +120,8 @@ export function Checklist({ accountId, rows, linked, loginCount, canEdit, canLog
               {items.map(({ key, label, row }) => {
                 const lg = hasLogin(key);
                 const st = row.status;
+                if (key === "chatbot")
+                  return <ChatbotRow key={key} label={label} state={botState} saved={botSaved} busy={botBusy} error={bot?.error ?? ""} note={row.note} canEdit={canEdit} onChoose={chooseBot} onEdit={() => setEdit(key)} />;
                 return (
                   <div key={key} className={`b-item ${st}`}>
                     {canEdit ? (
@@ -111,7 +135,11 @@ export function Checklist({ accountId, rows, linked, loginCount, canEdit, canLog
                         {row.note ? <span className="note-dot" /> : null}
                       </span>
                     )}
-                    {lg && canLogins ? (
+                    {!needsLogin(key) ? (
+                      <span className="key off" aria-hidden="true">
+                        <Icon n="key" />
+                      </span>
+                    ) : lg && canLogins ? (
                       <Link prefetch={false} className="key on" href={`/accounts/${accountId}?tab=logins`} title={`Open the ${label} login`} aria-label={`Open the ${label} login`}>
                         <Icon n="key" />
                       </Link>
@@ -178,13 +206,21 @@ function EditModal({ accountId, itemKey, row, hasLogin, canLogins, onClose }: { 
       >
         <div className="field">
           <label htmlFor="m-status">Status</label>
-          <select id="m-status" name="status" defaultValue={row?.status ?? "none"}>
-            {CHECK_ORDER.map((o) => (
-              <option key={o} value={o}>{checkLabel(itemKey, o)}</option>
-            ))}
-          </select>
+          {itemKey === "chatbot" ? (
+            <select id="m-status" name="status" defaultValue={chatbotState(row?.status)}>
+              {CHATBOT_ORDER.map((o) => (
+                <option key={o} value={o}>{CHATBOT_STATES[o].label}</option>
+              ))}
+            </select>
+          ) : (
+            <select id="m-status" name="status" defaultValue={row?.status ?? "none"}>
+              {CHECK_ORDER.map((o) => (
+                <option key={o} value={o}>{checkLabel(itemKey, o)}</option>
+              ))}
+            </select>
+          )}
         </div>
-        <div className="banner info">
+        {needsLogin(itemKey) ? <div className="banner info">
           <Icon n={canLogins ? "key" : "lock"} />
           <div className="small">
             {canLogins ? (
@@ -196,7 +232,7 @@ function EditModal({ accountId, itemKey, row, hasLogin, canLogins, onClose }: { 
               "Only this client's team and admins can see or edit its logins."
             )}
           </div>
-        </div>
+        </div> : null}
         <div className="field">
           <label htmlFor="m-link">External vault link <span className="muted" style={{ fontWeight: 400 }}>(optional)</span></label>
           <input id="m-link" name="external_link" type="url" defaultValue={row?.external_link ?? ""} placeholder="https://vault…" />
@@ -213,5 +249,62 @@ function EditModal({ accountId, itemKey, row, hasLogin, canLogins, onClose }: { 
         </div>
       </form>
     </Modal>
+  );
+}
+
+/**
+ * The AI chatbot row: Implemented / Requested / Not yet, one click each, shown at once. A radio group: Tab reaches the
+ * chosen option, arrow keys move between options. Read only for people who may not change the checklist.
+ */
+function ChatbotRow({ label, state, saved, busy, error, note, canEdit, onChoose, onEdit }: {
+  label: string; state: ChatbotState; saved: ChatbotState; busy: boolean; error: string; note: string; canEdit: boolean;
+  onChoose: (c: ChatbotState) => void; onEdit: () => void;
+}) {
+  const move = (e: React.KeyboardEvent<HTMLButtonElement>, i: number) => {
+    const d = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+    if (!d) return;
+    e.preventDefault();
+    const next = CHATBOT_ORDER[(i + d + CHATBOT_ORDER.length) % CHATBOT_ORDER.length];
+    onChoose(next);
+    const group = e.currentTarget.parentElement;
+    requestAnimationFrame(() => group?.querySelector<HTMLButtonElement>(`[data-v="${next}"]`)?.focus());
+  };
+  return (
+    <div className={`b-item cb-item cb-${state}`}>
+      {canEdit ? (
+        <button className="n" onClick={onEdit} title={note || "Add a note"} type="button" id="cb-label">
+          {label}
+          {note ? <span className="note-dot" aria-label="Has a note" /> : null}
+        </button>
+      ) : (
+        <span className="n" title={note} id="cb-label">
+          {label}
+          {note ? <span className="note-dot" /> : null}
+        </span>
+      )}
+      {canEdit ? (
+        <div className="cb-switch" role="radiogroup" aria-labelledby="cb-label" aria-busy={busy}>
+          {CHATBOT_ORDER.map((o, i) => (
+            <button
+              key={o}
+              type="button"
+              role="radio"
+              data-v={o}
+              aria-checked={state === o}
+              tabIndex={state === o ? 0 : -1}
+              className={state === o ? "on" : ""}
+              title={CHATBOT_STATES[o].help}
+              onClick={() => onChoose(o)}
+              onKeyDown={(e) => move(e, i)}
+            >
+              {CHATBOT_STATES[o].label}
+            </button>
+          ))}
+        </div>
+      ) : (
+        <span className={`chip-status static cb-chip ${saved}`}>{CHATBOT_STATES[saved].label}</span>
+      )}
+      {error ? <div className="cb-err" role="alert">{error}</div> : null}
+    </div>
   );
 }

@@ -5,6 +5,7 @@ import { perms } from "@/lib/perms";
 import { hasLoginsPage, vaultAccess } from "@/lib/vault-core";
 import { listVisibleAccounts } from "@/lib/data";
 import type { AttentionViewer } from "@/lib/attention-core";
+import { needsLogin } from "@/lib/constants";
 
 /** The rows behind loginCounts; read at the same time as the account list (row-level security limits each). */
 const loginRows = cache(async (role: string) => {
@@ -14,7 +15,7 @@ const loginRows = cache(async (role: string) => {
     supabase.from("vault_logins").select("account_id, item_key"),
     supabase.from("checklist_items").select("account_id, item_key").eq("status", "have"),
   ]);
-  return { logins: (logins ?? []) as { account_id: string; item_key: string | null }[], have: (have ?? []) as { account_id: string; item_key: string }[] };
+  return { logins: (logins ?? []) as { account_id: string; item_key: string | null }[], have: ((have ?? []) as { account_id: string; item_key: string }[]).filter((r) => needsLogin(r.item_key)) };
 });
 
 /**

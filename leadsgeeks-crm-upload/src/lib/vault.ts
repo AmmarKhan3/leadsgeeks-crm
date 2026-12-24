@@ -1,7 +1,7 @@
 import "server-only";
 import { cache } from "react";
 import { createClient } from "@/lib/supabase/server";
-import { itemLabel } from "@/lib/constants";
+import { itemLabel, needsLogin } from "@/lib/constants";
 import type { LoginType } from "@/lib/vault-core";
 
 // Reads for the logins vault. Everything here goes through the signed-in person's own row-level security, so it
@@ -122,7 +122,7 @@ export async function missingLogins(clients: VaultClient[], logins: VaultLogin[]
   for (let i = 0; i < ids.length; i += 150) {
     const { data } = await supabase.from("checklist_items").select("account_id, item_key").eq("status", "have").in("account_id", ids.slice(i, i + 150));
     for (const r of (data ?? []) as { account_id: string; item_key: string }[]) {
-      if (saved.has(`${r.account_id}|${r.item_key}`)) continue;
+      if (saved.has(`${r.account_id}|${r.item_key}`) || !needsLogin(r.item_key)) continue;
       const c = byId.get(r.account_id)!;
       out.push({ account_id: r.account_id, business: c.business, cs: c.cs?.name ?? null, item_key: r.item_key, label: itemLabel(r.item_key) });
     }

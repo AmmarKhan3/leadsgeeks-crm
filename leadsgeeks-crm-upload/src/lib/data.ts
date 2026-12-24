@@ -1,6 +1,6 @@
 import { cache } from "react";
 import { createClient, type Profile } from "@/lib/supabase/server";
-import { BILLABLE_STATUSES, STATUSES, type AccountStatus, type CheckStatus } from "@/lib/constants";
+import { BILLABLE_STATUSES, STATUSES, accessRollup, type AccountStatus, type CheckStatus } from "@/lib/constants";
 import { DEFAULT_COUNTING_FROM, businessToday, prevMonth, paymentsCount, reportState, type ReportState } from "@/lib/schedule";
 import { regionSearch } from "@/lib/address";
 
@@ -78,7 +78,7 @@ export type AccountExtras = {
 };
 
 type ExtrasData = {
-  checks: { account_id: string; status: string }[];
+  checks: { account_id: string; item_key: string; status: string }[];
   reports: { account_id: string; month: string }[];
   billing: { account_id: string; mrr: number; billing_day: number; method: string }[];
   upsells: { account_id: string; amount: number }[];
@@ -104,7 +104,7 @@ export async function loadExtras(withBilling: boolean): Promise<ExtrasData> {
   const none = Promise.resolve({ data: [] });
   const [checks, reports, billing, upsells, payments, countingFrom] = await Promise.all([
     // "Not needed" items are never counted, so they are not fetched
-    supabase.from("checklist_items").select("account_id, status").neq("status", "none"),
+    supabase.from("checklist_items").select("account_id, item_key, status").neq("status", "none"),
     supabase.from("reports").select("account_id, month").order("month", { ascending: false }),
     withBilling ? supabase.from("billing").select("account_id, mrr, billing_day, method") : none,
     withBilling ? supabase.from("upsells").select("account_id, amount").eq("recurring", true) : none,
@@ -140,8 +140,9 @@ export function computeExtras(accounts: Pick<AccountRow, "id" | "status" | "appr
   const billing = new Map(d.billing.map((b) => [b.account_id, b]));
   const today = new Date();
   for (const a of accounts) {
-    const cs = (checks.get(a.id) ?? []).filter((c) => c.status !== "none");
-    const access = { have: cs.filter((c) => c.status === "have").length, total: cs.length, requested: cs.filter((c) => c.status === "requested").length, pending: cs.filter((c) => c.status === "pending").length };
+    // setup items (the AI chatbot among them) count only once set up; see accessRollup
+    const { have, total, requested, pending } = accessRollup(checks.get(a.id) ?? []);
+    const access = { have, total, requested, pending };
     const reps = reports.get(a.id) ?? []; // newest first
     const rep = reps[0];
     const live = a.approval === "approved";

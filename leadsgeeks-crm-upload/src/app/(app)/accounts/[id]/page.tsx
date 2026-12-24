@@ -17,7 +17,7 @@ import { askStateFor, loginRequests, vaultLogins } from "@/lib/vault";
 import { LoginsView } from "../../logins/logins-view";
 import { getAccount, getChecklist, getCountingFrom, listTeam, ownerLabel, ord, type Account } from "@/lib/data";
 import { businessToday, ordinal, paymentsCount, prevMonth, reportState } from "@/lib/schedule";
-import { ROLES, CHECKLIST_ITEMS, neededItems, type Role, type CheckStatus } from "@/lib/constants";
+import { ROLES, CHECKLIST_ITEMS, neededItems, accessRollup, serviceLabel, type Role, type CheckStatus } from "@/lib/constants";
 import { fmtDate, monthLabel, daysUntil } from "@/lib/format";
 import { Person, StatusPill, ApprovalChip, Pill, Empty, Avatar, TeamList, Tags, Stat, Banner } from "@/components/ui";
 import { Icon } from "@/components/icons";
@@ -69,16 +69,14 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
   // items added to the app after this account was created have no row yet: needed -> pending, otherwise not needed
   const neededKeys = new Set(neededItems(a.services, a.platform).map((i) => i.key));
   const statusOf = (key: string): CheckStatus => c.statuses[key] ?? (neededKeys.has(key) ? "pending" : "none");
-  const rel = CHECKLIST_ITEMS.filter((it) => statusOf(it.key) !== "none");
-  const have = rel.filter((it) => statusOf(it.key) === "have").length;
-  const requested = rel.filter((it) => statusOf(it.key) === "requested").length;
+  const { have, total: accessTotal, requested } = accessRollup(CHECKLIST_ITEMS.map((it) => ({ item_key: it.key, status: statusOf(it.key) })));
   // this month's report (covers last month), judged against the client's report day and the clean start
   const report = reportState({ today, dueDay: a.report_due_day, clientSince: a.client_since, status: a.status, approval: a.approval, uploaded: c.has_last_month_report, countingFrom });
   const missingReport = report.state === "late";
 
   const tabs: [Tab, string, React.ReactNode][] = [
     ["overview", "Overview", null],
-    ["checklist", "Access checklist", <span key="c" className={`badge ${requested ? "warn" : ""}`}>{have}/{rel.length}</span>],
+    ["checklist", "Access checklist", <span key="c" className={`badge ${requested ? "warn" : ""}`}>{have}/{accessTotal}</span>],
     ...(canLogins ? ([["logins", "Logins", access === "ask" ? <Icon key="l" n="lock" /> : <span key="l" className="badge">{loginCount.count ?? 0}</span>]] as [Tab, string, React.ReactNode][]) : []),
     ["reports", "Reports", missingReport ? <span key="r" className="badge warn">overdue</span> : <span key="r" className="badge">{c.reports}</span>],
     ["billing", "Billing", p.billing ? null : <Icon key="b" n="lock" />],
@@ -282,7 +280,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
           </div>
           <div className="card">
             <div className="card-h"><h3>Services</h3><span className="muted small">{a.services.length + (a.service_other ? 1 : 0)} active</span></div>
-            <div className="card-b">{a.services.length || a.service_other ? <Tags items={[...a.services, ...(a.service_other ? [a.service_other] : [])]} /> : <span className="muted small">None recorded</span>}</div>
+            <div className="card-b">{a.services.length || a.service_other ? <Tags items={[...a.services.map(serviceLabel), ...(a.service_other ? [a.service_other] : [])]} /> : <span className="muted small">None recorded</span>}</div>
           </div>
           <div className="card">
             <div className="card-h"><h3>Team</h3></div>

@@ -2,7 +2,7 @@
 import { revalidatePath } from "next/cache";
 import { createClient, getProfile } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { CHECK_STATUS, itemLabel, type CheckStatus } from "@/lib/constants";
+import { CHECK_ORDER, CHECK_STATUS, chatbotState, chatbotStore, checkLabel, isChatbotState, itemLabel, type ChatbotState, type CheckStatus } from "@/lib/constants";
 import { canSeeAccount, planNoteNotices, readTags, type TagPerson } from "@/lib/mentions-core";
 import { fmtDate } from "@/lib/format";
 import { notify, requireMember, assignmentNotes } from "@/lib/session";
@@ -23,24 +23,74 @@ async function logChange(accountId: string, area: string, text: string, from = "
   await supabase.from("change_log").insert({ account_id: accountId, by: me?.id, area, text, from_value: from, to_value: to });
 }
 
+// how a status reads in the change log: the AI chatbot in its three words, every other item as before
+const logLabel = (key: string, st: string) => (key === "chatbot" ? checkLabel(key, st as CheckStatus) : CHECK_STATUS[st as CheckStatus]?.label ?? st);
+const isCheckStatus = (v: unknown): v is CheckStatus => typeof v === "string" && (CHECK_ORDER as string[]).includes(v);
+
 export async function setChecklistStatus(accountId: string, itemKey: string, status: CheckStatus) {
   const supabase = await createClient();
   const me = await getProfile();
   if (!me || me.role === "sales") throw new Error("Not allowed");
+  if (!isCheckStatus(status)) throw new Error("Unknown status");
   const { data: cur } = await supabase.from("checklist_items").select("status").eq("account_id", accountId).eq("item_key", itemKey).maybeSingle();
   const { error } = await supabase.from("checklist_items").upsert({ account_id: accountId, item_key: itemKey, status, updated_by: me.id, updated_at: new Date().toISOString() });
   if (error) throw new Error(error.message);
-  if (!cur || cur.status !== status) await logChange(accountId, "Access", itemLabel(itemKey), cur ? CHECK_STATUS[cur.status as CheckStatus].label : "", CHECK_STATUS[status].label);
+  const from = cur ? logLabel(itemKey, cur.status) : "";
+  if ((!cur || cur.status !== status) && from !== logLabel(itemKey, status)) await logChange(accountId, "Access", itemLabel(itemKey), from, logLabel(itemKey, status));
   revalidatePath(`/accounts/${accountId}`);
+}
+
+/**
+ * The AI chatbot switch: Implemented / Requested / Not yet, kept in the checklist item "chatbot" (chatbotStore).
+ * Same people as the rest of the checklist: Sales never, and the database's checklist rules decide the rest.
+ */
+export async function setChatbotStatus(accountId: string, choice: ChatbotState): Promise<{ ok: true; state: ChatbotState } | { ok: false; error: string }> {
+  const me = await getProfile();
+  if (!me || me.role === "sales") return { ok: false, error: "You can't change the AI chatbot status on this client." };
+  if (!isChatbotState(choice)) return { ok: false, error: "Unknown status." };
+  try {
+    return { ok: true, state: await saveChatbot(accountId, me.id, choice) };
+  } catch {
+    return { ok: false, error: "The AI chatbot status wasn't saved. Check your connection and try again." };
+  }
+}
+
+async function saveChatbot(accountId: string, meId: string, choice: ChatbotState, extra: { note?: string; external_link?: string } = {}) {
+  const supabase = await createClient();
+  const [{ data: acc }, { data: cur }] = await Promise.all([
+    supabase.from("accounts").select("services").eq("id", accountId).maybeSingle(),
+    supabase.from("checklist_items").select("status, note").eq("account_id", accountId).eq("item_key", "chatbot").maybeSingle(),
+  ]);
+  if (!acc) throw new Error("Not allowed");
+  const before = chatbotState(cur?.status as CheckStatus | undefined);
+  // choosing the state it already has keeps the stored value (so "pending" and "none" are never swapped needlessly)
+  const status = before === choice && cur ? (cur.status as CheckStatus) : chatbotStore(choice, (acc.services as string[]) ?? []);
+  const { data: saved, error } = await supabase
+    .from("checklist_items")
+    .upsert({ account_id: accountId, item_key: "chatbot", status, ...extra, updated_by: meId, updated_at: new Date().toISOString() })
+    .select("status");
+  if (error || !saved?.length) throw new Error("Not saved");
+  if (before !== choice) await logChange(accountId, "Access", itemLabel("chatbot"), checkLabel("chatbot", (cur?.status ?? "none") as CheckStatus), checkLabel("chatbot", status));
+  if (cur && extra.note !== undefined && (cur.note ?? "") !== extra.note) await logChange(accountId, "Access", `${itemLabel("chatbot")} note`, cur.note ?? "", extra.note);
+  revalidatePath(`/accounts/${accountId}`);
+  return choice;
 }
 
 export async function saveChecklistItem(accountId: string, itemKey: string, formData: FormData) {
   const supabase = await createClient();
   const me = await getProfile();
   if (!me || me.role === "sales") throw new Error("Not allowed");
-  const status = String(formData.get("status")) as CheckStatus;
+  const raw = String(formData.get("status"));
   const note = String(formData.get("note") ?? "");
   const external_link = cleanUrl(String(formData.get("external_link") ?? ""), "Link");
+  if (itemKey === "chatbot") {
+    // the edit window offers the same three choices as the switch
+    if (!isChatbotState(raw)) throw new Error("Unknown status");
+    await saveChatbot(accountId, me.id, raw, { note, external_link });
+    return;
+  }
+  if (!isCheckStatus(raw)) throw new Error("Unknown status");
+  const status = raw;
   const { data: cur } = await supabase.from("checklist_items").select("status, note, external_link").eq("account_id", accountId).eq("item_key", itemKey).maybeSingle();
   const { error } = await supabase.from("checklist_items").upsert({ account_id: accountId, item_key: itemKey, status, note, external_link, updated_by: me.id, updated_at: new Date().toISOString() });
   if (error) throw new Error(error.message);

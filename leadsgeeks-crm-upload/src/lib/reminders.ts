@@ -1,6 +1,6 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { itemLabel } from "@/lib/constants";
+import { itemLabel, waitingOnClient } from "@/lib/constants";
 import { sendSlackDMs } from "@/lib/slack";
 import type { RInput, RunDeps } from "@/lib/reminders-core";
 
@@ -25,7 +25,8 @@ export async function loadReminderInput(): Promise<RInput> {
     people: (people ?? []).map((p) => ({ id: p.id, name: p.name, role: p.role, active: p.active, remind_at: (p.notify_prefs as { remind_at?: unknown } | null)?.remind_at })),
     accounts: (accounts ?? []).map((a) => ({ ...a, client_since: a.client_since ?? "9999-12-31", backend: (a.backend as unknown as { user_id: string; specialty: string }[]) ?? [] })),
     uploaded: new Set((reports ?? []).map((r) => `${r.account_id}:${String(r.month).slice(0, 7)}`)),
-    access: (access ?? []).map((x) => ({ account_id: x.account_id, label: itemLabel(x.item_key), since: String(x.updated_at).slice(0, 10) })),
+    // only access asked of the client; a setup item (the AI chatbot among them) "requested" is the client asking us
+    access: (access ?? []).filter((x) => waitingOnClient(x.item_key, "requested")).map((x) => ({ account_id: x.account_id, label: itemLabel(x.item_key), since: String(x.updated_at).slice(0, 10) })),
     countingFrom: typeof start?.value === "string" ? start.value : undefined,
     sentOnce: new Set((once ?? []).map((o) => o.key as string)),
   };

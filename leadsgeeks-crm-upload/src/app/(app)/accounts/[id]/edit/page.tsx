@@ -4,7 +4,7 @@ import Link from "next/link";
 import { getProfile } from "@/lib/supabase/server";
 import { perms } from "@/lib/perms";
 import { getAccount } from "@/lib/data";
-import { INDUSTRY_GROUPS, SERVICES, PLATFORMS } from "@/lib/constants";
+import { INDUSTRY_GROUPS, SERVICES, PLATFORMS, serviceLabel } from "@/lib/constants";
 import { updateAccount } from "./actions";
 import { PageHead } from "@/components/ui";
 import { PageTitle } from "@/components/page-title";
@@ -77,7 +77,7 @@ export default async function EditAccountPage({ params }: { params: Promise<{ id
             <div className="chips">
               {SERVICES.map((s) => (
                 <label key={s} className="chip" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                  <input type="checkbox" name="services" value={s} defaultChecked={a.services.includes(s)} />{s}
+                  <input type="checkbox" name="services" value={s} defaultChecked={a.services.includes(s)} />{serviceLabel(s)}
                 </label>
               ))}
             </div>

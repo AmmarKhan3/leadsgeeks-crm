@@ -3,6 +3,7 @@ import { countryName, regionName } from "@/lib/address";
 import type { AccountRow, AccountExtras } from "@/lib/data";
 import { StatusPill, ApprovalChip, Person, TeamStack, Tags, Progress, Pill, Empty } from "./ui";
 import { Money } from "./money";
+import { serviceLabel } from "@/lib/constants";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -48,7 +49,7 @@ export function AccountsTable({ rows, extras, compact, showMoney, emptyTitle, em
                 </td>
                 {compact ? null : (
                   <td>
-                    <Tags items={a.services} max={3} />
+                    <Tags items={a.services.map(serviceLabel)} max={3} />
                   </td>
                 )}
                 <td>{x ? <Progress have={x.access.have} total={x.access.total} /> : null}</td>

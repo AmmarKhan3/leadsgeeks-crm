@@ -3,7 +3,7 @@ import { Suspense } from "react";
 import { getProfile } from "@/lib/supabase/server";
 import { perms } from "@/lib/perms";
 import { listVisibleAccounts, loadExtras, computeExtras, listTeam } from "@/lib/data";
-import { STATUSES, SERVICES, INDUSTRY_GROUPS, ROLES } from "@/lib/constants";
+import { STATUSES, SERVICES, INDUSTRY_GROUPS, ROLES, serviceLabel } from "@/lib/constants";
 import { COUNTRIES, regionsOf } from "@/lib/address";
 import { Icon } from "@/components/icons";
 import { PageTitle } from "@/components/page-title";
@@ -35,7 +35,7 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
   const count = (f: (a: (typeof all)[number]) => boolean) => all.filter(f).length;
   const defs: FilterDef[] = [
     { key: "status", label: "Status", options: STATUSES.map((s) => [s, s, count((a) => a.status === s)]) },
-    { key: "service", label: "Service", options: SERVICES.map((s) => [s, s, count((a) => a.services.includes(s))]) },
+    { key: "service", label: "Service", options: SERVICES.map((s) => [s, serviceLabel(s), count((a) => a.services.includes(s))]) },
     { key: "industry", label: "Industry", searchable: true, groups: INDUSTRY_GROUPS.map((g) => ({ label: g.label, options: g.items.map((i) => [i, i, count((a) => a.industry === i)] as [string, string, number]) })) },
     {
       key: "state", label: "State / province", searchable: true,

@@ -49,6 +49,12 @@ export const SERVICES = [
   "Local SEO", "GBP", "AI Search (GEO)", "LSA", "Google Ads", "Meta Ads", "Website", "GHL Automation", "n8n Automation", "AI Chat bot",
   "AI Receptionist", "Reputation",
 ];
+// The stored service value stays "AI Chat bot" (imports, filters and checklist needs match it exactly); people see "AI chatbot".
+export const CHATBOT_SERVICE = "AI Chat bot";
+const SERVICE_LABELS: Record<string, string> = { [CHATBOT_SERVICE]: "AI chatbot" };
+export const serviceLabel = (s: string) => SERVICE_LABELS[s] ?? s;
+/** A typed service name as stored: "AI chatbot" in any case is the stored "AI Chat bot"; anything else is kept as typed. */
+export const normalizeService = (s: string) => SERVICES.find((x) => x.toLowerCase() === s.toLowerCase() || serviceLabel(x).toLowerCase() === s.toLowerCase()) ?? s;
 
 // "LeadsGeeks CMS" is our own headless CMS for AI-generated client sites
 export const CMS_PLATFORM = "LeadsGeeks CMS";
@@ -105,8 +111,35 @@ export const SETUP_HELP: Record<CheckStatus, string> = {
   removed: "Was set up, since taken down",
   none: "Not relevant for this client",
 };
-export const checkLabel = (key: string, st: CheckStatus) => (SETUP_KEYS.includes(key) && st === "have" ? "Set up" : CHECK_STATUS[st].label);
-export const checkHelp = (key: string, st: CheckStatus) => (SETUP_KEYS.includes(key) ? SETUP_HELP[st] : CHECK_STATUS[st].help);
+export const checkLabel = (key: string, st: CheckStatus) =>
+  key === "chatbot" ? CHATBOT_STATES[chatbotState(st)].label : SETUP_KEYS.includes(key) && st === "have" ? "Set up" : CHECK_STATUS[st].label;
+export const checkHelp = (key: string, st: CheckStatus) =>
+  key === "chatbot" ? CHATBOT_STATES[chatbotState(st)].help : SETUP_KEYS.includes(key) ? SETUP_HELP[st] : CHECK_STATUS[st].help;
+
+// What counts toward access. Items we set up ourselves (SETUP_KEYS, the AI chatbot among them) are not access we
+// collect from the client: they count only once set up ("have"); one not started or asked for by the client does not
+// lower the access figures, and a "requested" one means the client asked for it, never that we wait on the client.
+/** Whether an item counts in "x of y accesses", the access percentage and the per-card x/y. */
+export const countsAsAccess = (key: string, st: CheckStatus) => st !== "none" && (!SETUP_KEYS.includes(key) || st === "have");
+/** Whether an item is access we asked the client for and are waiting on (access gaps, reminders, "waiting on the client"). */
+export const waitingOnClient = (key: string, st: CheckStatus) => st === "requested" && !SETUP_KEYS.includes(key);
+/** Whether an item marked "have" should have a saved login ("Logins not saved"). The chatbot items are installations, not logins. */
+export const needsLogin = (key: string) => key !== "chatbot" && key !== "chatbotghl";
+
+// The AI chatbot row: a three-way status kept in the existing checklist item "chatbot", with no data rewrite.
+export const CHATBOT_STATES = {
+  implemented: { label: "Implemented", help: "Live on the client's website" },
+  requested: { label: "Requested", help: "The client asked for it; not live yet" },
+  not_yet: { label: "Not yet", help: "Not set up for this client" },
+} as const;
+export type ChatbotState = keyof typeof CHATBOT_STATES;
+export const CHATBOT_ORDER: ChatbotState[] = ["implemented", "requested", "not_yet"];
+/** have = Implemented, requested = Requested, everything else (none, pending, denied, removed, no row) = Not yet. */
+export const chatbotState = (st: CheckStatus | null | undefined): ChatbotState => (st === "have" ? "implemented" : st === "requested" ? "requested" : "not_yet");
+/** What a choice is saved as: "Not yet" is "pending" when the client has the AI chatbot service, otherwise "none". */
+export const chatbotStore = (choice: ChatbotState, services: string[]): CheckStatus =>
+  choice === "implemented" ? "have" : choice === "requested" ? "requested" : services.includes(CHATBOT_SERVICE) ? "pending" : "none";
+export const isChatbotState = (v: unknown): v is ChatbotState => typeof v === "string" && Object.hasOwn(CHATBOT_STATES, v);
 
 export const CHECKLIST_GROUPS = [
   { key: "web", label: "Website & hosting", items: [
@@ -127,14 +160,12 @@ export const CHECKLIST_GROUPS = [
     { key: "mads", label: "Meta Ads" },
     { key: "lsa", label: "Local Services Ads" },
   ] },
-  { key: "automation", label: "Automation", items: [
+  { key: "automation", label: "AI automation", items: [
+    { key: "chatbot", label: "AI chatbot" },
     { key: "ghl", label: "GHL sub-account created" },
     { key: "ghlauto", label: "GHL automations installed" },
     { key: "n8n", label: "n8n workflows installed" },
-  ] },
-  { key: "chatbot", label: "AI chat bot", items: [
-    { key: "chatbot", label: "Installed on client website" },
-    { key: "chatbotghl", label: "Callbacks sent to GHL" },
+    { key: "chatbotghl", label: "Chatbot callbacks sent to GHL" },
   ] },
   { key: "recept", label: "AI receptionist", items: [
     { key: "recept", label: "Receptionist live on Retell" },
@@ -181,3 +212,23 @@ export const LOGIN_URLS: Record<string, string> = {
 };
 
 export const CHANGE_AREAS = ["Details", "Contacts", "Status", "Access", "Logins", "Team", "Approval", "Reports", "Account"] as const;
+
+/**
+ * The access figures for one client's checklist rows, by the rules above: in hand of counted, waiting on the client,
+ * not asked yet (pending access), denied, removed. Used by the checklist, the tab badge, the accounts list and the
+ * Dashboard so they always agree.
+ */
+export function accessRollup(rows: { item_key: string; status: CheckStatus | string }[]) {
+  const r = { have: 0, total: 0, requested: 0, pending: 0, denied: 0, removed: 0 };
+  for (const { item_key: k, status } of rows) {
+    const st = status as CheckStatus;
+    if (!countsAsAccess(k, st)) continue;
+    r.total++;
+    if (st === "have") r.have++;
+    else if (st === "requested") r.requested++;
+    else if (st === "pending") r.pending++;
+    else if (st === "denied") r.denied++;
+    else if (st === "removed") r.removed++;
+  }
+  return r;
+}
