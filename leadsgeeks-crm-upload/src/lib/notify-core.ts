@@ -26,9 +26,9 @@ export const groupOf = (type: string): NotifyGroup | null => GROUP_OF[type] ?? n
 
 /**
  * Password requests and their decisions: always sent (bell and Slack), whatever the person's settings say, because
- * someone is waiting on them. Deactivated people still get nothing.
+ * someone is waiting on them. An admin's "Send notification" message too. Deactivated people still get nothing.
  */
-export const ALWAYS_SEND = new Set(["login_request", "login_decision"]);
+export const ALWAYS_SEND = new Set(["login_request", "login_decision", "broadcast"]);
 
 /** Where a notification opens: password requests go to the requests list, decisions to the client's logins. */
 export function notificationHref(n: { type: string; account_id?: string | null }): string {
@@ -100,6 +100,7 @@ const EMOJI: Record<string, string> = {
   payment: ":warning:",
   login_request: ":lock:",
   login_decision: ":key:",
+  broadcast: ":mega:",
 };
 
 export type SlackMessage = { text: string; blocks: unknown[] };

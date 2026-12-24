@@ -55,6 +55,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           <div className="nav-label">Admin</div>
           <NavLink href="/team" icon="users">Team</NavLink>
           <NavLink href="/import" icon="upload">Import</NavLink>
+          {me.role === "admin" ? <NavLink href="/notifications/send" icon="bell">Send notification</NavLink> : null}
         </>
       ) : null}
       <div className="nav-label">You</div>
