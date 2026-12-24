@@ -208,7 +208,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
 
   function StatusSelect({ status }: { status: string }) {
     return (
-      <select name="status" defaultValue={status} style={{ width: "auto", padding: "4px 28px 4px 10px", fontSize: 12.5, fontWeight: 600, borderRadius: 999 }}>
+      <select name="status" aria-label="Account status" defaultValue={status} style={{ width: "auto", padding: "4px 28px 4px 10px", fontSize: 12.5, fontWeight: 600, borderRadius: 999 }}>
         {STATUSES.map((s) => (
           <option key={s}>{s}</option>
         ))}
@@ -581,7 +581,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
                   <input type="date" id="c-due" name="due_on" />
                 </div>
               </div>
-              <div className="textwrap"><textarea id="c-text" name="body" required placeholder="Add a note for the team (@name to tag someone), or describe what you need and pick who should do it." /></div>
+              <div className="textwrap"><textarea id="c-text" name="body" aria-label="Note or request" required placeholder="Add a note for the team (@name to tag someone), or describe what you need and pick who should do it." /></div>
               <div className="row"><SubmitButton className="btn primary sm" pendingLabel="Posting…">Post</SubmitButton><span className="faint small">Visible to everyone on this account. Type @ and a name (like @Sara Ali) to tag someone; they get a notification.</span></div>
             </div>
           </form>

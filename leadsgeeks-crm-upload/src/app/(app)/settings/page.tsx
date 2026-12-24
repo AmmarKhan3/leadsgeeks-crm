@@ -115,11 +115,11 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
             <div className="card-b form-grid">
               <div className="field"><label htmlFor="p-name">Name</label><input type="text" id="p-name" name="name" defaultValue={me.name} /></div>
               {usernameLogin ? (
-                <div className="field"><label>Username</label><input type="text" value={me.username ?? ""} disabled /></div>
+                <div className="field"><label htmlFor="me-username">Username</label><input id="me-username" type="text" value={me.username ?? ""} disabled /></div>
               ) : (
-                <div className="field"><label>Email</label><input type="email" value={me.email} disabled /></div>
+                <div className="field"><label htmlFor="me-email">Email</label><input id="me-email" type="email" value={me.email} disabled /></div>
               )}
-              <div className="field"><label>Role</label><input type="text" value={ROLES[me.role].label} disabled /></div>
+              <div className="field"><label htmlFor="me-role">Role</label><input id="me-role" type="text" value={ROLES[me.role].label} disabled /></div>
               <div className="field"><label htmlFor="p-pw">New password</label><input id="p-pw" type="password" name="password" autoComplete="new-password" placeholder="leave blank to keep" /><span className="hint">At least 10 characters.</span></div>
               <div className="span2 row" style={{ justifyContent: "flex-end" }}><SubmitButton className="btn primary sm" pendingLabel="Saving…">Save</SubmitButton></div>
             </div>
@@ -196,7 +196,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
               <div className="card-b stack" style={{ gap: 14 }}>
                 <div className="field">
                   <label>Private messages (CRM bot)</label>
-                  <input type="text" value={bot ? "Set in Vercel · SLACK_BOT_TOKEN ••••••••" : "Not set"} disabled />
+                  <input type="text" aria-label="Slack bot token" value={bot ? "Set in Vercel · SLACK_BOT_TOKEN ••••••••" : "Not set"} disabled />
                   <span className="hint">Each person gets their own notifications as a private Slack message. People are matched by their email; fix a mismatch on Team → pencil → Slack member ID. See SETUP.md to connect.</span>
                 </div>
                 <div className="eyebrow">Shared channel “crm”</div>
@@ -215,7 +215,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
                 <div className="eyebrow">Old company webhook</div>
                 <div className="field">
                   <label>Incoming webhook</label>
-                  <input type="text" value={hook ? "Set in Vercel · SLACK_WEBHOOK_URL ••••••••" : "Not set (off)"} disabled />
+                  <input type="text" aria-label="Slack webhook" value={hook ? "Set in Vercel · SLACK_WEBHOOK_URL ••••••••" : "Not set (off)"} disabled />
                 </div>
                 <Switch name="enabled" defaultChecked={sv.enabled ?? true} label="Post new accounts to the webhook" hint="Only “new account created”, and only while the shared channel above is not posting new accounts, so nothing is posted twice" />
                 <div className="row" style={{ justifyContent: "flex-end" }}><SubmitButton className="btn primary sm" pendingLabel="Saving…">Save</SubmitButton></div>

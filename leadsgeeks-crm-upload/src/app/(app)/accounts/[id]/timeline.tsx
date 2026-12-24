@@ -39,7 +39,7 @@ export function Timeline({ accountId, filter, initial }: { accountId: string; fi
                 <time className="mono tl-time" dateTime={i.at}>{timeFmt.format(new Date(i.at))}</time>
                 <span className="tl-who"><Person name={i.by?.name ?? "CRM"} role={(i.by?.role ?? null) as Role | null} size="sm" /></span>
                 <span className="tl-what">
-                  <Pill tone={TONE[i.label] ?? "muted"} plain>{i.label}</Pill> <b>{i.text}</b>
+                  <Pill tone={TONE[i.label] ?? "muted"} plain>{i.label}</Pill> <b>{i.text}</b>{" "}
                   {i.from || i.to ? (
                     <span className="sub">
                       {i.from ? <><s className="muted">{i.from}</s> → </> : null}

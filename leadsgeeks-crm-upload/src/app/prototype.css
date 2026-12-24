@@ -363,9 +363,7 @@ select { appearance: none; -webkit-appearance: none; background-image: url("data
     .filters .search { width: 100%; }
   .stat .v { font-size: 24px; }
 }
-@media (prefers-reduced-motion: reduce) {
-  * { transition: none !important; }
-}
+/* reduced motion: see the Part 4 section at the end (transforms off, short fades stay) */
 
 /* ---------- fixes after first browser pass ---------- */
 .hamburger svg { width: 18px; height: 18px; }
@@ -681,3 +679,105 @@ button.key { background: none; border: 0; padding: 0; cursor: pointer; font: inh
 .mfa-key { font-size: 15px; letter-spacing: .06em; margin: 2px 0 4px; word-break: break-all; }
 .codes { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 16px; padding: 12px 14px; border: 1px dashed var(--line-strong); border-radius: var(--radius); background: var(--surface-2); font-size: 14px; }
 .login .form .mfa-steps .field { margin-top: 8px; }
+
+/* =====================================================================================================
+   Part 4: shared polish. One look for every page; nothing page by page. Colours and timing tokens are in
+   globals.css (--primary, --focus, --ease-out). Motion: 0.1 to 0.2 s, opacity and transform only.
+   ===================================================================================================== */
+
+/* ---------- contrast ---------- */
+.nav-label { color: rgba(248,249,250,.62); }
+.nav .count, .brand .brand-sub, .me .who span { color: rgba(248,249,250,.7); }
+.btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+.btn.primary:hover { background: var(--primary-hover); border-color: var(--primary-hover); }
+.banner.warn { color: #5f3d0a; }
+.chip.on, .fbtn.on, .seg button.on, .modeseg button.on { font-weight: 600; }
+.sidebar :focus-visible { outline-color: #ff8a5c; }
+input:focus, select:focus, textarea:focus, input[type=search]:focus { outline: 2px solid var(--focus); outline-offset: -1px; border-color: var(--focus); }
+.pillsearch input:focus { border-color: var(--focus); }
+
+/* ---------- numbers line up ---------- */
+.tbl td, .stat .v, .nav .count, .tabs .badge, .filt .cnt, .fmenu .opt .cnt, .mono, .money { font-variant-numeric: tabular-nums; }
+
+/* ---------- one look for links, badges, chips, empty and loading states ---------- */
+.link { text-underline-offset: 3px; }
+.empty p { color: var(--fg-2); }
+.empty .btn { margin-top: 6px; }
+.btn[disabled], .btn[aria-disabled="true"] { opacity: .55; }
+.chip:hover:not(.on), .fbtn:hover:not(.on) { background: var(--surface-2); }
+.tabs a:focus-visible, .tabs button:focus-visible { outline-offset: -2px; }
+details > summary { border-radius: var(--radius); }
+
+/* ---------- motion ---------- */
+.btn, .iconbtn, .chip, .fbtn, .seg button, .modeseg button, .modeseg label, .tri button, .chip-status, .fchip button, .tabs a, .tabs button, .link, .hamburger, .me {
+  transition: background-color .12s ease, color .12s ease, border-color .12s ease, box-shadow .12s ease, transform .12s var(--ease-out);
+}
+.btn:active:not([disabled]), .iconbtn:active:not([disabled]), .chip:active, .fbtn:active, .seg button:active, .modeseg button:active, .tri button:active, .chip-status:not(.static):active, .hamburger:active {
+  transform: scale(.97);
+}
+.tbl tbody tr, .alist .ai, .fmenu .opt, .ckmenu .opt, .usermenu .um-item, .notif .ni, .nav a, .b-item button.n, .suggest button {
+  transition: background-color .12s ease, color .12s ease;
+}
+/* menus and popovers: fade in from the side of their trigger */
+.fmenu, .ckmenu, .notif, .login-pop {
+  transition: opacity .15s var(--ease-out), transform .15s var(--ease-out);
+  transform-origin: top left;
+}
+.ckmenu, .notif { transform-origin: top right; }
+.usermenu { transition: opacity .15s var(--ease-out), transform .15s var(--ease-out); transform-origin: bottom center; }
+@starting-style {
+  .fmenu, .ckmenu, .notif, .login-pop { opacity: 0; transform: translateY(-4px) scale(.98); }
+  .usermenu { opacity: 0; transform: translateY(4px) scale(.98); }
+}
+/* dialogs */
+.modal-backdrop { transition: opacity .2s ease; }
+.modal { transition: opacity .2s var(--ease-out), transform .2s var(--ease-out); }
+@starting-style {
+  .modal-backdrop { opacity: 0; }
+  .modal { opacity: 0; transform: scale(.98); }
+}
+/* a page's content replacing its loading outline, and tab content: opacity only */
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+.content > * { animation: fade-in .14s ease-out; }
+/* saved tick */
+@keyframes tick-in { from { opacity: 0; transform: scale(.9); } to { opacity: 1; transform: none; } }
+.saved-tick { animation: tick-in .16s var(--ease-out); }
+/* toast */
+.toast { transform: translateX(-50%) translateY(8px); transition: opacity .18s var(--ease-out), transform .18s var(--ease-out); }
+.toast.show { transform: translateX(-50%) translateY(0); }
+@media (max-width: 820px) {
+  .fmenu { transform-origin: bottom center; }
+}
+
+/* ---------- phone width ---------- */
+@media (max-width: 820px) {
+  .main { overflow-x: clip; }
+  /* touch targets at least 44 px */
+  .btn, .btn.sm, .iconbtn, .hamburger, .chip, .fbtn, .seg button, .modeseg button, .modeseg label, .tri button, .tabs a, .tabs button, .nav a, .fmenu .opt, .ckmenu .opt, .usermenu .um-item, .chip-status:not(.static) { min-height: 44px; }
+  .iconbtn, .iconbtn.sm, .hamburger { min-width: 44px; }
+  .iconbtn.sm { height: 44px; }
+  .fchip button { width: 28px; height: 28px; }
+  .check, .switch { min-height: 44px; }
+  .check input[type=checkbox], .tbl input[type=checkbox] { width: 20px; height: 20px; }
+  /* 16 px inputs so iPhones do not zoom */
+  input[type=text], input[type=email], input[type=password], input[type=url], input[type=tel], input[type=number], input[type=date], input[type=month], input[type=search], select, textarea { font-size: 16px; min-height: 44px; }
+  .ck-status select { font-size: 16px; }
+  .tabs { scrollbar-width: none; }
+  /* stacked tables: each row a block, each cell with its column name */
+  .vault-tbl tr { gap: 8px; padding: 12px 14px; }
+  .vault-tbl td[data-label] { display: grid; grid-template-columns: minmax(96px, 34%) minmax(0, 1fr); gap: 10px; align-items: center; }
+  .vault-tbl td[data-label]::before { content: attr(data-label); font-family: var(--font-ui); font-size: 12px; font-weight: 600; letter-spacing: normal; text-transform: none; color: var(--fg-2); }
+  .vault-tbl .vault-user, .vault-tbl .vault-pw { max-width: 100%; }
+  .vault-tbl td select { width: 100%; }
+}
+
+/* ---------- reduced motion: no movement or pulsing; short fades stay ---------- */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-property: opacity, background-color, color, border-color, box-shadow !important; }
+  .btn:active, .iconbtn:active, .chip:active, .fbtn:active, .seg button:active, .modeseg button:active, .tri button:active, .chip-status:active, .hamburger:active { transform: none !important; }
+  .saved-tick { animation: fade-in .14s ease-out; }
+  .sk { animation: none; }
+  @starting-style {
+    .fmenu, .ckmenu, .notif, .login-pop, .usermenu, .modal { transform: none; }
+  }
+}

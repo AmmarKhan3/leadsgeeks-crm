@@ -263,7 +263,7 @@ function LoginRow({ l, locked, canSave, canDelete, onEdit }: { l: VaultLogin; lo
             {l.login_url ? <> · <span title={l.login_url}>{l.login_url.replace(/^https?:\/\//, "").slice(0, 60)}</span></> : null}
           </span>
         </td>
-        <td>
+        <td data-label="Username">
           {l.username ? (
             <span className="row" style={{ gap: 6, flexWrap: "nowrap" }}>
               <span className="mono vault-user">{l.username}</span>
@@ -275,7 +275,7 @@ function LoginRow({ l, locked, canSave, canDelete, onEdit }: { l: VaultLogin; lo
             <span className="muted">—</span>
           )}
         </td>
-        <td>
+        <td data-label="Password">
           {!l.has_password ? (
             <span className="muted">None saved</span>
           ) : locked ? (

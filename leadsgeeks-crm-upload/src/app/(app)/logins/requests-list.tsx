@@ -79,13 +79,13 @@ function RequestRow({ r, admin, mine, now }: { r: LoginRequest; admin: boolean; 
     });
   return (
     <tr>
-      {admin ? <td><b>{r.requester?.name ?? "Someone"}</b></td> : null}
-      <td>
+      {admin ? <td data-label="Who"><b>{r.requester?.name ?? "Someone"}</b></td> : null}
+      <td data-label="Client">
         <Link prefetch={false} href={`/accounts/${r.account_id}?tab=logins`} className="link">{r.account?.business ?? "Client"}</Link>
       </td>
-      <td style={{ maxWidth: "38ch", wordBreak: "break-word" }}>{r.reason}</td>
-      <td className="mono" style={{ whiteSpace: "nowrap" }}>{fmtDateTime(r.requested_at)}</td>
-      <td>
+      <td data-label="Reason" style={{ maxWidth: "38ch", wordBreak: "break-word" }}>{r.reason}</td>
+      <td data-label="Asked at" className="mono" style={{ whiteSpace: "nowrap" }}>{fmtDateTime(r.requested_at)}</td>
+      <td data-label="Outcome">
         <div className="stack" style={{ gap: 6 }}>
           <span className={`pill ${o.tone}`}>{o.text}</span>
           {r.status === "pending" && admin ? (

@@ -84,7 +84,7 @@ export function SendForm({ people, clients, bot }: { people: P[]; clients: { id:
               {shown.map((p) => (
                 <label key={p.id} className="check">
                   <input type="checkbox" checked={chosen.has(p.id)} onChange={() => { setChosen((s) => { const n = new Set(s); if (n.has(p.id)) n.delete(p.id); else n.add(p.id); return n; }); changed(); }} />
-                  <span>{p.name} <span className="muted small">{p.role}</span></span>
+                  <span>{p.name} <span className="muted small">· {p.role}</span></span>
                 </label>
               ))}
             </div>

@@ -173,18 +173,18 @@ export function UploadLogins({ accounts, saved }: { accounts: Account[]; saved: 
                     const acc = accounts.find((a) => a.id === c.accountId);
                     return (
                       <tr key={r.line}>
-                        <td className="mono">{r.line}</td>
-                        <td>{acc ? acc.business : <span className="vault-err">{r.client || "—"}</span>}</td>
-                        <td>{defaultLoginName(r)}</td>
-                        <td>
+                        <td data-label="Row" className="mono">{r.line}</td>
+                        <td data-label="Client">{acc ? acc.business : <span className="vault-err">{r.client || "—"}</span>}</td>
+                        <td data-label="Login">{defaultLoginName(r)}</td>
+                        <td data-label="Type">
                           <label className="sr-only" htmlFor={`type-${r.line}`}>Type for row {r.line}</label>
                           <select id={`type-${r.line}`} value={r.type} onChange={(e) => setTypes({ ...types, [r.line]: e.target.value as LoginType })} style={{ padding: "3px 6px" }}>
                             {LOGIN_TYPES.map((t) => <option key={t}>{t}</option>)}
                           </select>
                         </td>
-                        <td className="mono">{r.username || <span className="vault-sub">blank</span>}</td>
-                        <td className="mono">{r.password ? "••••••••" : <span className="vault-sub">blank</span>}</td>
-                        <td>
+                        <td data-label="Username" className="mono">{r.username || <span className="vault-sub">blank</span>}</td>
+                        <td data-label="Password" className="mono">{r.password ? "••••••••" : <span className="vault-sub">blank</span>}</td>
+                        <td data-label="Check">
                           {c.problems.length ? (
                             <span className="pill bad">{c.problems.join(" · ")}</span>
                           ) : c.duplicate ? (

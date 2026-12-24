@@ -79,10 +79,10 @@ export function ReportDays({ rows }: { rows: Row[] }) {
                   <Link prefetch={false} className="link" href={`/accounts/${r.id}?tab=reports`}>{r.business}</Link>
                   {r.city ? <span className="sub">{r.city}</span> : null}
                 </td>
-                <td>{r.status}</td>
-                <td>{r.cs || <span className="faint">—</span>}</td>
-                <td>{r.lead || <span className="faint">—</span>}</td>
-                <td>
+                <td data-label="Status">{r.status}</td>
+                <td data-label="CS owner">{r.cs || <span className="faint">—</span>}</td>
+                <td data-label="Team lead">{r.lead || <span className="faint">—</span>}</td>
+                <td data-label="Report due">
                   <label className="sr-only" htmlFor={`day-${r.id}`}>Report day for {r.business}</label>
                   <select id={`day-${r.id}`} value={dayOf(r)} disabled={busy} onChange={(e) => save([r.id], Number(e.target.value))} style={{ padding: "3px 6px" }}>
                     {DAYS.map((d) => <option key={d} value={d}>{ordinal(d)}</option>)}

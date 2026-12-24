@@ -114,8 +114,8 @@ async function Missing({ canSave }: { canSave: boolean }) {
             {items.map((m) => (
               <tr key={`${m.account_id}-${m.item_key}`}>
                 <td><Link prefetch={false} className="link" href={`/accounts/${m.account_id}?tab=logins`}>{m.business}</Link></td>
-                <td>{m.cs ?? <span className="vault-sub">No CS owner</span>}</td>
-                <td>{m.label}</td>
+                <td data-label="CS owner">{m.cs ?? <span className="vault-sub">No CS owner</span>}</td>
+                <td data-label="Checklist item">{m.label}</td>
                 <td className="r">
                   {canSave ? (
                     <Link prefetch={false} className="btn sm" href={`/accounts/${m.account_id}?tab=logins&add=${encodeURIComponent(m.item_key)}`}>Add login</Link>
