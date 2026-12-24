@@ -8,14 +8,17 @@ import { countryName, regionName } from "@/lib/address";
 import { notFound } from "next/navigation";
 import { getProfile, createClient } from "@/lib/supabase/server";
 import { perms } from "@/lib/perms";
+import { timelinePage } from "@/lib/timeline";
+import { TIMELINE_FILTERS, isTimelineFilter, type TimelineFilter } from "@/lib/timeline-core";
+import { Timeline } from "./timeline";
 import { vaultAccess } from "@/lib/vault-core";
 import { vaultEnabled } from "@/lib/crypto";
 import { askStateFor, loginRequests, vaultLogins } from "@/lib/vault";
 import { LoginsView } from "../../logins/logins-view";
 import { getAccount, getChecklist, getCountingFrom, listTeam, ownerLabel, ord, type Account } from "@/lib/data";
 import { businessToday, ordinal, paymentsCount, prevMonth, reportState } from "@/lib/schedule";
-import { CHANGE_AREAS, ROLES, CHECKLIST_ITEMS, neededItems, type Role, type CheckStatus } from "@/lib/constants";
-import { fmtDate, fmtDateTime, monthLabel, daysUntil } from "@/lib/format";
+import { ROLES, CHECKLIST_ITEMS, neededItems, type Role, type CheckStatus } from "@/lib/constants";
+import { fmtDate, monthLabel, daysUntil } from "@/lib/format";
 import { Person, StatusPill, ApprovalChip, Pill, Empty, Avatar, TeamList, Tags, Stat, Banner } from "@/components/ui";
 import { Icon } from "@/components/icons";
 import { Money } from "@/components/money";
@@ -25,8 +28,8 @@ import { ReassignButton, ReportLink, UploadReportButton, EditBillingButton, LogP
 import { addNote, decideApproval, resubmit, setRequestDone, setStatus, togglePin } from "./actions";
 import { STATUSES } from "@/lib/constants";
 
-type Tab = "overview" | "checklist" | "logins" | "reports" | "billing" | "notes" | "changes";
-type SP = { tab?: Tab; edit?: string; f?: string; view?: string; area?: string; add?: string };
+type Tab = "overview" | "checklist" | "logins" | "reports" | "billing" | "notes" | "timeline";
+type SP = { tab?: Tab | "changes"; edit?: string; f?: string; view?: string; area?: string; add?: string; tl?: string };
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
   // runs alongside the layout's sign-in check, so it checks for itself: no name for a closed or inactive session
@@ -39,7 +42,8 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
   const sp = await searchParams;
   const me = (await getProfile())!;
   const p = perms(me.role);
-  const tab: Tab = sp.tab ?? "overview";
+  // the old "Change log" tab is now the Timeline; old links keep working
+  const tab: Tab = sp.tab === "changes" ? "timeline" : sp.tab ?? "overview";
   const supabase = await createClient();
   const today = businessToday();
   const lm = prevMonth(today.slice(0, 7)); // the month this month's report covers
@@ -76,7 +80,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
     ["reports", "Reports", missingReport ? <span key="r" className="badge warn">overdue</span> : <span key="r" className="badge">{c.reports}</span>],
     ["billing", "Billing", p.billing ? null : <Icon key="b" n="lock" />],
     ["notes", "Notes & requests", c.open_requests ? <span key="n" className="badge warn">{c.open_requests} open</span> : <span key="n" className="badge">{c.notes}</span>],
-    ["changes", "Change log", <span key="g" className="badge">{c.changes}</span>],
+    ["timeline", "Timeline", null],
   ];
 
   return (
@@ -171,7 +175,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
         {tab === "reports" ? <ReportsTab a={a} /> : null}
         {tab === "billing" ? (p.billing ? <Billing a={a} meName={me.name} /> : <div className="card"><Empty icon="lock" title="Billing is visible to Customer Success and Admins only" text={`Signed in as ${me.name} (${ROLES[me.role].label}). Ask the CS owner${a.cs?.name ? `, ${a.cs.name},` : ""} if you need billing details.`} /></div>) : null}
         {tab === "notes" ? <NotesTab a={a} /> : null}
-        {tab === "changes" ? <Changes a={a} canLogins={canLogins} area={sp.area ?? "all"} /> : null}
+        {tab === "timeline" ? <TimelineTab a={a} filter={isTimelineFilter(sp.tl) ? sp.tl : "all"} /> : null}
       </Suspense>
     </>
   );
@@ -605,72 +609,26 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
     );
   }
 
-  async function Changes({ a, canLogins, area }: { a: Account; canLogins: boolean; area: string }) {
-    const [{ data: changes }, { data: reveals }] = await Promise.all([
-      supabase.from("change_log").select("*, by_p:profiles(name, role)").eq("account_id", a.id).order("at", { ascending: false }).limit(300),
-      canLogins ? supabase.from("login_reveals").select("*, user:profiles(name, role)").eq("account_id", a.id).order("at", { ascending: false }).limit(50) : Promise.resolve({ data: [] as never[] }),
-    ]);
-    const loginNames = new Map((canLogins ? await vaultLogins(a.id) : []).map((l) => [l.id, l.name]));
-    const loginName = (r: { login_id?: string | null; item_key?: string | null }) =>
-      r.login_id ? loginNames.get(r.login_id) ?? "A removed login" : r.item_key ? CHECKLIST_ITEMS.find((i) => i.key === r.item_key)?.label ?? r.item_key : "Login";
-    const tone: Record<string, string> = { Details: "info", Contacts: "info", Status: "accent", Access: "ok", Logins: "dark", Team: "warn", Approval: "bad", Reports: "muted", Account: "muted" };
-    const all = changes ?? [];
-    const list = all.filter((c) => area === "all" || c.area === area);
-    type P = { name: string; role: Role } | null;
+  async function TimelineTab({ a, filter }: { a: Account; filter: TimelineFilter }) {
+    const first = await timelinePage(me, a, filter, null);
     return (
-      <>
-        <div className="card">
-          <div className="card-h"><h3>Change log</h3><span className="muted small">{all.length} entries · visible to everyone on this account</span></div>
-          <div className="filt">
-            {[["all", "All"], ...CHANGE_AREAS.map((x) => [x, x])].map(([k, l]) => (
-              <Link prefetch={false} key={k} href={`/accounts/${a.id}?tab=changes&area=${k}`} className={`fbtn ${area === k ? "on" : ""}`} style={{ textDecoration: "none" }}>{l}<span className="cnt">{k === "all" ? all.length : all.filter((c) => c.area === k).length}</span></Link>
-            ))}
-          </div>
-          {list.length ? (
-            <div className="tablewrap">
-              <table className="tbl compact changelog">
-                <thead><tr><th>When</th><th>By</th><th>Area</th><th>Change</th></tr></thead>
-                <tbody>
-                  {list.map((c) => (
-                    <tr key={c.id}>
-                      <td className="nowrap mono">{fmtDateTime(c.at)}</td>
-                      <td><Person name={(c.by_p as P)?.name} role={(c.by_p as P)?.role} size="sm" /></td>
-                      <td><Pill tone={tone[c.area] ?? "muted"} plain>{c.area}</Pill></td>
-                      <td><b>{c.text}</b>{c.from_value || c.to_value ? <span className="sub">{c.from_value ? <><s className="muted">{c.from_value}</s> → </> : null}<span>{c.to_value}</span></span> : null}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <Empty icon="file" title="No changes yet" text="Edits to details, contacts, status and access will show up here." />
-          )}
+      <div className="card">
+        <div className="card-h">
+          <h3>Timeline</h3>
+          <span className="muted small">Newest first · times in US Eastern · read-only</span>
         </div>
-        {canLogins ? (
-          <div className="card">
-            <div className="card-h"><h3>Logins opened</h3><span className="muted small">{reveals?.length ?? 0} entries · who opened, copied or revealed a stored login</span></div>
-            {reveals?.length ? (
-              <div className="tablewrap">
-                <table className="tbl compact changelog">
-                  <thead><tr><th>When</th><th>By</th><th>Login</th><th>Action</th></tr></thead>
-                  <tbody>
-                    {reveals.map((r) => (
-                      <tr key={r.id}>
-                        <td className="nowrap mono">{fmtDateTime(r.at)}</td>
-                        <td><Person name={(r.user as P)?.name} role={(r.user as P)?.role} size="sm" /></td>
-                        <td><b>{loginName(r)}</b></td>
-                        <td>{r.action}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <div className="card-b muted small">Nobody has opened a stored login on this account yet.</div>
-            )}
-          </div>
-        ) : null}
-      </>
+        <div className="filt" role="navigation" aria-label="Timeline filters">
+          {TIMELINE_FILTERS.map(([k, l]) => (
+            <Link prefetch={false} key={k} href={`/accounts/${a.id}?tab=timeline${k === "all" ? "" : `&tl=${k}`}`} className={`fbtn ${filter === k ? "on" : ""}`} style={{ textDecoration: "none" }} aria-current={filter === k ? "page" : undefined}>{l}</Link>
+          ))}
+        </div>
+        {first.items.length ? (
+          <Timeline key={filter} accountId={a.id} filter={filter} initial={first} />
+        ) : (
+          <Empty icon="file" title="Nothing here yet" text="Changes, reports, shared notes and requests on this client will show up here." />
+        )}
+      </div>
     );
   }
+
 }

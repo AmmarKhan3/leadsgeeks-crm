@@ -467,8 +467,55 @@
       flex-wrap: wrap !important;
     }
   }
+  /* client Timeline */
+  .tl-day {
+    padding: 4px 16px 8px;
+    animation: vault-in 0.15s ease-out;
+  }
+  .tl-date {
+    margin: 10px 0 4px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--fg-2);
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+  .tl-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .tl-item {
+    display: grid;
+    grid-template-columns: 72px minmax(140px, 200px) 1fr;
+    gap: 10px;
+    align-items: start;
+    padding: 8px 0;
+    border-top: 1px solid var(--line);
+  }
+  .tl-item:first-child {
+    border-top: 0;
+  }
+  .tl-time {
+    color: var(--fg-2);
+    font-size: 12px;
+    padding-top: 4px;
+  }
+  .tl-what {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  @media (max-width: 720px) {
+    .tl-item {
+      grid-template-columns: 64px 1fr;
+    }
+    .tl-what {
+      grid-column: 1 / -1;
+    }
+  }
   @media (prefers-reduced-motion: reduce) {
-    .vault-group {
+    .vault-group,
+    .tl-day {
       animation: none;
     }
   }

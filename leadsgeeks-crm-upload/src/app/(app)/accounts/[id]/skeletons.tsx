@@ -35,7 +35,7 @@ export function TabSkeleton({ tab }: { tab: string }) {
         <div className="grid c21"><SkTable rows={4} cols={5} title /><SkCard lines={5} /></div>
       </>
     );
-  if (tab === "notes" || tab === "changes") return <SkCard lines={8} h={360} />;
+  if (tab === "notes" || tab === "timeline") return <SkCard lines={8} h={360} />;
   return (
     <div className="grid c2">
       <div className="stack"><SkCard lines={6} /><SkCard lines={4} /></div>
