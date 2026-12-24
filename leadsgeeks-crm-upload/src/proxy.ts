@@ -41,7 +41,12 @@ export async function proxy(request: NextRequest) {
   };
   const toLogin = () => (isPublic ? response : go("/login", path.startsWith("/mfa") || path === "/deactivated" ? undefined : path));
   if (!signedIn) return toLogin();
-  if (path === "/login") return go("/dashboard");
+  if (path === "/login") {
+    // only when the session is really open: a token from a closed session (signed out, or ended by an admin) must
+    // not bounce between /login and the app
+    const { data: fresh } = await supabase.auth.getUser();
+    return fresh.user ? go("/dashboard") : response;
+  }
   if (isPublic || path.startsWith("/mfa") || path === "/deactivated") return response;
   if (claims.aal === "aal2") return response;
 

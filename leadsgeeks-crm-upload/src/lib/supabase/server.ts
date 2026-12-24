@@ -48,6 +48,17 @@ export const getAuthClaims = cache(async (): Promise<AuthClaims | null> => {
 });
 
 /**
+ * Is this sign-in session still open? A token stays valid until it expires even after sign-out, but signing out
+ * closes the session in the database (session_live(), migration 0015). Asked once per request, alongside the
+ * other checks, so it adds no wait of its own.
+ */
+export const sessionLive = cache(async (): Promise<boolean> => {
+  const supabase = await createClient();
+  const { data } = await supabase.rpc("session_live");
+  return data === true;
+});
+
+/**
  * The signed-in auth user, read fresh from Supabase (with their authenticators). Once per request. For the
  * two-step pages and the few renders that need the authenticator list; a server action that changes the
  * session reads it itself.
@@ -65,7 +76,7 @@ export const getProfile = cache(async (): Promise<Profile | null> => {
   const claims = await getAuthClaims();
   if (!claims) return null;
   const supabase = await createClient();
-  const { data } = await supabase.from("profiles").select("id, name, email, role, active, username, department").eq("id", claims.sub).maybeSingle();
+  const [{ data }, live] = await Promise.all([supabase.from("profiles").select("id, name, email, role, active, username, department").eq("id", claims.sub).maybeSingle(), sessionLive()]);
   const me = (data as Profile | null) ?? null;
-  return me?.active ? me : null;
+  return live && me?.active ? me : null;
 });

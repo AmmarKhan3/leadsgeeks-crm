@@ -2,7 +2,7 @@ import "server-only";
 import { createHmac, randomInt, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
 import type { SupabaseClient, User } from "@supabase/supabase-js";
-import { createClient, getAuthClaims, getAuthUser } from "@/lib/supabase/server";
+import { createClient, getAuthClaims, getAuthUser, sessionLive } from "@/lib/supabase/server";
 import { cache } from "react";
 import { clearInviteFlag } from "@/lib/invite-flag";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -77,7 +77,9 @@ export const appGate = cache(async (): Promise<MfaState["state"]> => {
   const claims = await getAuthClaims();
   if (!claims) return "signed-out";
   const supabase = await createClient();
-  const [{ data: active }, passed] = await Promise.all([supabase.rpc("my_active"), sessionPassed(supabase)]);
+  const [{ data: active }, passed, live] = await Promise.all([supabase.rpc("my_active"), sessionPassed(supabase), sessionLive()]);
+  // signed out elsewhere (or on this browser, with a copied token): the session is closed
+  if (!live) return "signed-out";
   if (active === false) return "inactive";
   if (passed) return "ok";
   return (await mfaState()).state;

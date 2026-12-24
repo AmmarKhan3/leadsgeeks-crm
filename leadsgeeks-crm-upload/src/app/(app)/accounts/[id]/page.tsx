@@ -24,8 +24,9 @@ type Tab = "overview" | "checklist" | "reports" | "billing" | "notes" | "changes
 type SP = { tab?: Tab; edit?: string; f?: string; view?: string; area?: string };
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
-  const a = await getAccount((await params).id);
-  return { title: a?.business ?? "Account" };
+  // runs alongside the layout's sign-in check, so it checks for itself: no name for a closed or inactive session
+  const [me, a] = await Promise.all([getProfile(), getAccount((await params).id)]);
+  return { title: (me && a?.business) || "Account" };
 }
 
 export default async function AccountPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<SP> }) {
