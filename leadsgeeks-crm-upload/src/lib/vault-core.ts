@@ -149,13 +149,14 @@ export type UploadRow = {
   note: string;
 };
 
-export function readUploadRows(rows: string[][], cols: Partial<Record<UploadField, number>>): UploadRow[] {
+/** `rowNumbers[i]` is the spreadsheet's own row number for rows[i] (as the upload shows it); without it, i + 1. */
+export function readUploadRows(rows: string[][], cols: Partial<Record<UploadField, number>>, rowNumbers?: number[]): UploadRow[] {
   const at = (r: string[], f: UploadField) => (cols[f] == null ? "" : String(r[cols[f]!] ?? "").trim());
   return rows
     .map((r, i) => {
       const name = at(r, "name");
       return {
-        line: i + 1,
+        line: rowNumbers?.[i] ?? i + 1,
         client: at(r, "client"),
         website: at(r, "website"),
         name,
@@ -348,7 +349,16 @@ export function noteWithPage(row: UploadRow, movedToNote: boolean): string {
 }
 
 /** Rows in the file that are the same login with different passwords; the admin picks one, all, or none. */
-export type PasswordClash = { key: string; lines: number[]; target: UploadTarget; type: string; username: string; url: string };
+export type PasswordClash = {
+  key: string;
+  lines: number[];
+  /** each row's spreadsheet number and login name, so the admin can tell them apart (never a password) */
+  rows: { line: number; name: string }[];
+  target: UploadTarget;
+  type: string;
+  username: string;
+  url: string;
+};
 export type ClashPick = number | "all" | "none";
 
 /**
@@ -396,7 +406,7 @@ export function planUpload(
     }
     if (new Set(g.map((p) => p.row.password)).size > 1) {
       const t = g[0];
-      clashes.push({ key: k, lines: g.map((p) => p.row.line), target: t.target!, type: t.row.type, username: t.row.username, url: t.url });
+      clashes.push({ key: k, lines: g.map((p) => p.row.line), rows: g.map((p) => ({ line: p.row.line, name: defaultLoginName(p.row) })), target: t.target!, type: t.row.type, username: t.row.username, url: t.url });
       const pick = picks[k];
       const kept = new Set<string>();
       for (const p of g) {

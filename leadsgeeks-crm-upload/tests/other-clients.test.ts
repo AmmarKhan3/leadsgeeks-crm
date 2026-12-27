@@ -222,3 +222,51 @@ test("workbooks: every tab with data is offered; empty tabs are left out; a .csv
   assert.equal(csv.length, 1);
   assert.deepEqual(csv[0]!.rows, [["Client", "Username"], ["Acme Plumbing", "a1"]]);
 });
+
+// ---------------------------------------------------------------- row numbers are the spreadsheet's own
+
+const book = (sheets: { name: string; aoa: string[][]; origin?: string }[]) => {
+  const wb = XLSX.utils.book_new();
+  for (const s of sheets) {
+    const ws = s.origin ? XLSX.utils.sheet_add_aoa(XLSX.utils.aoa_to_sheet([]), s.aoa, { origin: s.origin }) : XLSX.utils.aoa_to_sheet(s.aoa);
+    XLSX.utils.book_append_sheet(wb, ws, s.name);
+  }
+  return XLSX.write(wb, { type: "array", bookType: "xlsx" }) as ArrayBuffer;
+};
+
+test("row numbers: blank rows above the header and between logins keep the sheet's numbering", () => {
+  const buf = book([{ name: "Logins", aoa: [[], [], ["Client", "Login", "Username"], ["Acme Plumbing", "WP", "a1"], [], [], ["Acme Plumbing", "GHL", "a2"], [""], ["Acme Plumbing", "Host", "a3"]] }]);
+  const [t] = readSheets(XLSX as never, buf, false);
+  // rows 1-2 blank, header on 3, logins on 4, 7 and 9
+  assert.deepEqual(t!.rowNumbers, [3, 4, 7, 9]);
+  const rows = readUploadRows(t!.rows.slice(1), { client: 0, name: 1, username: 2 }, t!.rowNumbers.slice(1));
+  assert.deepEqual(rows.map((r) => [r.line, r.username]), [[4, "a1"], [7, "a2"], [9, "a3"]]);
+});
+
+test("row numbers: a used range that does not start at row 1", () => {
+  const buf = book([{ name: "Logins", origin: "B5", aoa: [["Client", "Username"], ["Acme Plumbing", "a1"], ["", ""], ["Acme Plumbing", "a2"]] }]);
+  const [t] = readSheets(XLSX as never, buf, false);
+  assert.deepEqual(t!.rowNumbers, [5, 6, 8]);
+});
+
+test("row numbers: a .csv with a quoted line break counts it as one row, as a spreadsheet shows it", () => {
+  const csv = 'Client,Login,Username,Notes\nAcme Plumbing,WP,a1,"line one\nline two"\n\nAcme Plumbing,GHL,a2,\n';
+  const [t] = readSheets(XLSX as never, csv, true);
+  assert.deepEqual(t!.rowNumbers, [1, 2, 4]);
+  assert.equal(t!.rows[1]![3], "line one\nline two");
+  const rows = readUploadRows(t!.rows.slice(1), { client: 0, name: 1, username: 2, note: 3 }, t!.rowNumbers.slice(1));
+  assert.deepEqual(rows.map((r) => [r.line, r.username]), [[2, "a1"], [4, "a2"]]);
+});
+
+test("a password clash names each sheet row with its login name, and the pick saves that row", () => {
+  const buf = book([{ name: "Logins", aoa: [[], ["Client", "Login", "Type", "Username", "Password"], ["Acme Plumbing", "GHL old", "GoHighLevel", "ops", "made-up-OLD"], [], ["Acme Plumbing", "GHL new", "GoHighLevel", "ops", "made-up-NEW"]] }]);
+  const [t] = readSheets(XLSX as never, buf, false);
+  const rows = readUploadRows(t!.rows.slice(1), { client: 0, name: 1, type: 2, username: 3, password: 4 }, t!.rowNumbers.slice(1));
+  const m = matchClientNames(rows, one, []);
+  let p = planUpload(rows, m, {}, [], []);
+  assert.deepEqual(p.clashes[0]!.rows, [{ line: 3, name: "GHL old" }, { line: 5, name: "GHL new" }]);
+  assert.ok(!JSON.stringify(p.clashes).includes("made-up"));
+  p = planUpload(rows, m, {}, [], [], false, { [p.clashes[0]!.key]: 5 });
+  const go = p.planned.filter((x) => !x.skip);
+  assert.deepEqual(go.map((x) => [x.row.line, x.row.password]), [[5, "made-up-NEW"]]);
+});

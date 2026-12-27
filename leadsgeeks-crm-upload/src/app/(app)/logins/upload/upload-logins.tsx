@@ -31,7 +31,9 @@ export function UploadLogins({ accounts, others, saved }: { accounts: MatchAccou
   const [picks, setPicks] = useState<Record<string, ClashPick>>({});
   const [headers, setHeaders] = useState<string[]>([]);
   const [data, setData] = useState<string[][]>([]);
-  const [keys, setKeys] = useState<string[]>([]);
+  // one key per spreadsheet row of this upload, by row number: sending the same rows again never saves them twice
+  const [keys, setKeys] = useState<Record<number, string>>({});
+  const [rowNumbers, setRowNumbers] = useState<number[]>([]);
   const [cols, setCols] = useState<Partial<Record<UploadField, number>>>({});
   const [choices, setChoices] = useState<Record<string, UploadTarget | null>>({});
   const [types, setTypes] = useState<Record<number, LoginType>>({});
@@ -40,7 +42,7 @@ export function UploadLogins({ accounts, others, saved }: { accounts: MatchAccou
   const [result, setResult] = useState<{ toClients: number; toOthers: number; failed: { line: number; error: string }[] } | null>(null);
   const [busy, start] = useTransition();
 
-  const rows = useMemo(() => readUploadRows(data, cols).map((r) => (types[r.line] ? { ...r, type: types[r.line] } : r)), [data, cols, types]);
+  const rows = useMemo(() => readUploadRows(data, cols, rowNumbers).map((r) => (types[r.line] ? { ...r, type: types[r.line] } : r)), [data, cols, rowNumbers, types]);
   const matches = useMemo(() => matchClientNames(rows, accounts, others), [rows, accounts, others]);
   const plan = useMemo(() => planUpload(rows, matches, choices, saved, others, keepDupes, picks), [rows, matches, choices, saved, others, keepDupes, picks]);
   const byId = useMemo(() => new Map(accounts.map((a) => [a.id, a.business])), [accounts]);
@@ -75,7 +77,10 @@ export function UploadLogins({ accounts, others, saved }: { accounts: MatchAccou
     setResult(null);
     setSheetIdx(i);
     const all = book[i]?.rows ?? [];
+    const nums = book[i]?.rowNumbers ?? [];
+    // the first row with text is the header; every other row keeps the number the spreadsheet shows for it
     const [head = [], ...body] = all;
+    const bodyNums = nums.slice(1);
     setChoices({});
     setTypes({});
     setPicks({});
@@ -92,8 +97,8 @@ export function UploadLogins({ accounts, others, saved }: { accounts: MatchAccou
     setHeaders(head.map((h) => h.trim()));
     setData(body);
     setCols(guessColumns(head));
-    // one key per row of this upload: sending the same rows again (a retry) never saves them twice
-    setKeys(body.map(() => crypto.randomUUID()));
+    setRowNumbers(bodyNums);
+    setKeys(Object.fromEntries(bodyNums.map((n) => [n, crypto.randomUUID()])));
   };
 
   const save = () =>
@@ -101,7 +106,7 @@ export function UploadLogins({ accounts, others, saved }: { accounts: MatchAccou
       setErr("");
       const websiteOf = new Map(matches.map((m) => [m.key, m.website]));
       const payload = go.map(({ row: r, target, url, movedToNote }) => ({
-        importKey: keys[r.line - 1],
+        importKey: keys[r.line],
         accountId: target!.to === "account" ? target!.id : null,
         otherName: target!.to === "other" ? target!.name.trim() : null,
         otherWebsite: target!.to === "other" ? websiteOf.get(nameKey(r.client)) ?? "" : "",
@@ -114,7 +119,7 @@ export function UploadLogins({ accounts, others, saved }: { accounts: MatchAccou
       }));
       const res = await importLogins(payload);
       if (!res.ok) return setErr(res.error);
-      const lineOf = new Map(go.map(({ row }) => [keys[row.line - 1], row.line]));
+      const lineOf = new Map(go.map(({ row }) => [keys[row.line], row.line]));
       setResult({ toClients: res.toClients, toOthers: res.toOthers, failed: res.failed.map((f) => ({ line: lineOf.get(f.importKey) ?? 0, error: f.error })) });
     });
 
@@ -275,16 +280,17 @@ export function UploadLogins({ accounts, others, saved }: { accounts: MatchAccou
                 <span className="muted small">{plural(plan.clashes.length, "login")} · {t.toPick ? `${t.toPick} still to decide` : "all decided"}</span>
               </div>
               <div className="card-b stack" style={{ gap: 4 }}>
-                <p className="muted small" style={{ margin: "0 0 6px" }}>These rows are the same login (same client, type, username and login page) with different passwords. Passwords stay hidden: open the sheet to see which row is right, then pick it here. Undecided rows are not saved.</p>
+                <p className="muted small" style={{ margin: "0 0 6px" }}>These rows are the same login (same client, type, username and login page) with different passwords. Passwords stay hidden: open the sheet, see which row is right (row numbers are the sheet&apos;s own), then pick it here. Undecided rows are not saved.</p>
                 {plan.clashes.map((c) => {
                   const where = c.target.to === "account" ? byId.get(c.target.id) : `${c.target.name} (Other client)`;
                   const v = picks[c.key];
                   return (
                     <div className={`up-name ${v === undefined ? "todo" : ""}`} key={c.key}>
                       <span className="up-n">
-                        <b>{where}</b> <span className="muted small">· {c.type} · {c.username || "no username"}{c.url ? ` · ${c.url.replace(/^https?:\/\//, "")}` : ""} · rows {c.lines.join(", ")}</span>
+                        <b>{where}</b> <span className="muted small">· {c.type} · {c.username || "no username"}{c.url ? ` · ${c.url.replace(/^https?:\/\//, "")}` : ""} </span>
+                        <span className="small up-clash-rows">{c.rows.map((x) => <span key={x.line}>Row {x.line}: {x.name}</span>)}</span>
                       </span>
-                      <label className="sr-only" htmlFor={`clash-${c.lines[0]}`}>Which row to save for {where}, {c.type}, {c.username}</label>
+                      <label className="sr-only" htmlFor={`clash-${c.lines[0]}`}>Which spreadsheet row to save for {where}, {c.type}, {c.username}: rows {c.lines.join(", ")}</label>
                       <select
                         id={`clash-${c.lines[0]}`}
                         value={v === undefined ? "" : String(v)}
@@ -300,7 +306,7 @@ export function UploadLogins({ accounts, others, saved }: { accounts: MatchAccou
                         style={{ maxWidth: 300 }}
                       >
                         <option value="">Choose…</option>
-                        {c.lines.map((l) => <option key={l} value={l}>Save row {l} only</option>)}
+                        {c.rows.map((x) => <option key={x.line} value={x.line}>Save row {x.line} only ({x.name})</option>)}
                         <option value="all">Save all of them</option>
                         <option value="none">Skip them</option>
                       </select>
@@ -342,7 +348,7 @@ export function UploadLogins({ accounts, others, saved }: { accounts: MatchAccou
               <table className="tbl compact vault-tbl up-tbl">
                 <thead>
                   <tr>
-                    <th scope="col">Row</th>
+                    <th scope="col">Row in the sheet</th>
                     <th scope="col">Client in the sheet</th>
                     <th scope="col">Goes to</th>
                     <th scope="col">Login</th>
@@ -356,7 +362,7 @@ export function UploadLogins({ accounts, others, saved }: { accounts: MatchAccou
                 <tbody>
                   {plan.planned.map(({ row: r, target, skip, url, movedToNote }) => (
                     <tr key={r.line}>
-                      <td data-label="Row" className="mono">{r.line}</td>
+                      <td data-label="Row in the sheet" className="mono">{r.line}</td>
                       <td data-label="Client in the sheet">{r.client || <span className="vault-sub">blank</span>}</td>
                       <td data-label="Goes to">
                         {!target ? <span className="vault-sub">—</span> : target.to === "account" ? byId.get(target.id) : <>{target.name} <span className="pill muted vault-other">Other client</span></>}
@@ -364,7 +370,7 @@ export function UploadLogins({ accounts, others, saved }: { accounts: MatchAccou
                       <td data-label="Login">{defaultLoginName(r)}</td>
                       <td data-label="Login page" className="up-page">{movedToNote ? <span className="pill warn">Login page moved to the note</span> : url ? <span className="mono small">{url}</span> : <span className="vault-sub">blank</span>}</td>
                       <td data-label="Type">
-                        <label className="sr-only" htmlFor={`type-${r.line}`}>Type for row {r.line}</label>
+                        <label className="sr-only" htmlFor={`type-${r.line}`}>Type for spreadsheet row {r.line}</label>
                         <select id={`type-${r.line}`} value={r.type} onChange={(e) => setTypes({ ...types, [r.line]: e.target.value as LoginType })} style={{ padding: "3px 6px" }}>
                           {LOGIN_TYPES.map((x) => <option key={x}>{x}</option>)}
                         </select>
