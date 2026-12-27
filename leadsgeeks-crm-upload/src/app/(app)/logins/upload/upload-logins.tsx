@@ -3,21 +3,18 @@ import Link from "next/link";
 import { useMemo, useState, useTransition } from "react";
 import { Icon } from "@/components/icons";
 import {
-  LOGIN_TYPES, UPLOAD_FIELDS, defaultLoginName, defaultTarget, guessColumns, matchClientNames, nameKey, planUpload, readUploadRows,
-  type LoginType, type MatchAccount, type NameMatch, type SkipReason, type UploadField, type UploadTarget,
+  LOGIN_TYPES, UPLOAD_FIELDS, defaultLoginName, defaultTarget, guessColumns, matchClientNames, nameKey, noteWithPage, planUpload, readUploadRows,
+  type ClashPick, type LoginType, type MatchAccount, type NameMatch, type SkipReason, type UploadField, type UploadTarget,
 } from "@/lib/vault-core";
+import { readSheets, type SheetRows } from "@/lib/upload-file";
 import { importLogins } from "../actions";
 
-type Saved = { place: string; type: string; username: string };
+type Saved = { place: string; type: string; username: string; url: string };
 
-/** Reads the first sheet of an .xlsx or a .csv into rows of text, in the browser. */
-async function readFile(file: File): Promise<string[][]> {
+/** Reads every tab with data of an .xlsx (a .csv is one tab) into rows of text, in the browser. */
+async function readFile(file: File): Promise<SheetRows[]> {
   const XLSX = await import("xlsx");
-  const buf = await file.arrayBuffer();
-  const wb = /\.csv$/i.test(file.name) ? XLSX.read(new TextDecoder().decode(buf), { type: "string", raw: true }) : XLSX.read(buf, { type: "array" });
-  const ws = wb.Sheets[wb.SheetNames[0]];
-  if (!ws) return [];
-  return (XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: "", blankrows: false }) as unknown[][]).map((r) => r.map((c) => String(c ?? "")));
+  return readSheets(XLSX as unknown as Parameters<typeof readSheets>[0], await file.arrayBuffer(), /\.csv$/i.test(file.name));
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -29,6 +26,9 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
  */
 export function UploadLogins({ accounts, others, saved }: { accounts: MatchAccount[]; others: { id: string; name: string }[]; saved: Saved[] }) {
   const [fileName, setFileName] = useState("");
+  const [sheets, setSheets] = useState<SheetRows[]>([]);
+  const [sheetIdx, setSheetIdx] = useState(0);
+  const [picks, setPicks] = useState<Record<string, ClashPick>>({});
   const [headers, setHeaders] = useState<string[]>([]);
   const [data, setData] = useState<string[][]>([]);
   const [keys, setKeys] = useState<string[]>([]);
@@ -42,7 +42,7 @@ export function UploadLogins({ accounts, others, saved }: { accounts: MatchAccou
 
   const rows = useMemo(() => readUploadRows(data, cols).map((r) => (types[r.line] ? { ...r, type: types[r.line] } : r)), [data, cols, types]);
   const matches = useMemo(() => matchClientNames(rows, accounts, others), [rows, accounts, others]);
-  const plan = useMemo(() => planUpload(rows, matches, choices, saved, others, keepDupes), [rows, matches, choices, saved, others, keepDupes]);
+  const plan = useMemo(() => planUpload(rows, matches, choices, saved, others, keepDupes, picks), [rows, matches, choices, saved, others, keepDupes, picks]);
   const byId = useMemo(() => new Map(accounts.map((a) => [a.id, a.business])), [accounts]);
   const toCheck = matches.filter((m) => m.kind === "check");
   const toOther = matches.filter((m) => m.kind === "other");
@@ -59,38 +59,58 @@ export function UploadLogins({ accounts, others, saved }: { accounts: MatchAccou
     if (!/\.(xlsx|csv)$/i.test(file.name)) return setErr("Choose an .xlsx or .csv file.");
     if (file.size > 10 * 1024 * 1024) return setErr("That file is over 10 MB. Split it into smaller files.");
     try {
-      const all = await readFile(file);
-      if (all.length < 2) return setErr("The file needs a header row and at least one login.");
-      const [head, ...body] = all;
-      if (body.length > 2000) return setErr("Upload at most 2,000 logins at a time.");
+      const book = await readFile(file);
+      if (!book.length) return setErr("The file has no data.");
       setFileName(file.name);
-      setHeaders(head.map((h) => h.trim()));
-      setData(body);
-      setCols(guessColumns(head));
-      setChoices({});
-      setTypes({});
-      // one key per row of this upload: sending the same rows again (a retry) never saves them twice
-      setKeys(body.map(() => crypto.randomUUID()));
+      setSheets(book);
+      loadSheet(book, 0);
     } catch {
       setErr("That file could not be read. Save it again as .xlsx or .csv and retry.");
     }
+  };
+
+  // reads one tab of the file; the other tabs are not included
+  const loadSheet = (book: SheetRows[], i: number) => {
+    setErr("");
+    setResult(null);
+    setSheetIdx(i);
+    const all = book[i]?.rows ?? [];
+    const [head = [], ...body] = all;
+    setChoices({});
+    setTypes({});
+    setPicks({});
+    if (all.length < 2) {
+      setHeaders([]);
+      setData([]);
+      return setErr(`The tab “${book[i]?.name ?? ""}” needs a header row and at least one login.`);
+    }
+    if (body.length > 2000) {
+      setHeaders([]);
+      setData([]);
+      return setErr("Upload at most 2,000 logins at a time.");
+    }
+    setHeaders(head.map((h) => h.trim()));
+    setData(body);
+    setCols(guessColumns(head));
+    // one key per row of this upload: sending the same rows again (a retry) never saves them twice
+    setKeys(body.map(() => crypto.randomUUID()));
   };
 
   const save = () =>
     start(async () => {
       setErr("");
       const websiteOf = new Map(matches.map((m) => [m.key, m.website]));
-      const payload = go.map(({ row: r, target }) => ({
+      const payload = go.map(({ row: r, target, url, movedToNote }) => ({
         importKey: keys[r.line - 1],
         accountId: target!.to === "account" ? target!.id : null,
         otherName: target!.to === "other" ? target!.name.trim() : null,
         otherWebsite: target!.to === "other" ? websiteOf.get(nameKey(r.client)) ?? "" : "",
         name: defaultLoginName(r),
         type: r.type,
-        url: r.url,
+        url,
         username: r.username,
         password: r.password,
-        note: r.note,
+        note: noteWithPage(r, movedToNote),
       }));
       const res = await importLogins(payload);
       if (!res.ok) return setErr(res.error);
@@ -141,7 +161,22 @@ export function UploadLogins({ accounts, others, saved }: { accounts: MatchAccou
             <Icon n="upload" /> {fileName ? "Choose another file" : "Choose .xlsx or .csv"}
             <input type="file" accept=".xlsx,.csv" className="sr-only" onChange={(e) => onFile(e.target.files?.[0])} />
           </label>
-          {fileName ? <span className="small muted">{fileName} · {rows.length} rows with data</span> : <span className="small muted">First row: column names. One login per row. Columns can be in any order.</span>}
+          {fileName ? <span className="small muted">{fileName} · {rows.length} rows with data{sheets.length > 1 ? ` in “${sheets[sheetIdx]?.name}”` : ""}</span> : <span className="small muted">First row: column names. One login per row. Columns can be in any order.</span>}
+          {sheets.length > 1 ? (
+            <div className="banner info up-tabs" role="status">
+              <div className="stack" style={{ gap: 8 }}>
+                <span className="small">
+                  This file has {sheets.length} tabs with data. Only one tab is read at a time: the others ({sheets.filter((_, i) => i !== sheetIdx).map((x) => `“${x.name}”`).join(", ")}) are not included. Upload again with another tab to add those.
+                </span>
+                <div className="row" style={{ gap: 8 }}>
+                  <label htmlFor="up-tab" className="small"><b>Tab to read</b></label>
+                  <select id="up-tab" value={sheetIdx} onChange={(e) => loadSheet(sheets, Number(e.target.value))} style={{ maxWidth: 320 }}>
+                    {sheets.map((x, i) => <option key={i} value={i}>{x.name} ({Math.max(0, x.rows.length - 1)} rows)</option>)}
+                  </select>
+                </div>
+              </div>
+            </div>
+          ) : null}
           {err ? <div className="small vault-err" role="alert">{err}</div> : null}
         </div>
       </div>
@@ -233,6 +268,49 @@ export function UploadLogins({ accounts, others, saved }: { accounts: MatchAccou
             </details>
           ) : null}
 
+          {plan.clashes.length ? (
+            <div className="card">
+              <div className="card-h">
+                <h3>{step()}. Same login, different password</h3>
+                <span className="muted small">{plural(plan.clashes.length, "login")} · {t.toPick ? `${t.toPick} still to decide` : "all decided"}</span>
+              </div>
+              <div className="card-b stack" style={{ gap: 4 }}>
+                <p className="muted small" style={{ margin: "0 0 6px" }}>These rows are the same login (same client, type, username and login page) with different passwords. Passwords stay hidden: open the sheet to see which row is right, then pick it here. Undecided rows are not saved.</p>
+                {plan.clashes.map((c) => {
+                  const where = c.target.to === "account" ? byId.get(c.target.id) : `${c.target.name} (Other client)`;
+                  const v = picks[c.key];
+                  return (
+                    <div className={`up-name ${v === undefined ? "todo" : ""}`} key={c.key}>
+                      <span className="up-n">
+                        <b>{where}</b> <span className="muted small">· {c.type} · {c.username || "no username"}{c.url ? ` · ${c.url.replace(/^https?:\/\//, "")}` : ""} · rows {c.lines.join(", ")}</span>
+                      </span>
+                      <label className="sr-only" htmlFor={`clash-${c.lines[0]}`}>Which row to save for {where}, {c.type}, {c.username}</label>
+                      <select
+                        id={`clash-${c.lines[0]}`}
+                        value={v === undefined ? "" : String(v)}
+                        onChange={(e) => {
+                          const x = e.target.value;
+                          setPicks((p) => {
+                            const n = { ...p };
+                            if (!x) delete n[c.key];
+                            else n[c.key] = x === "all" || x === "none" ? x : Number(x);
+                            return n;
+                          });
+                        }}
+                        style={{ maxWidth: 300 }}
+                      >
+                        <option value="">Choose…</option>
+                        {c.lines.map((l) => <option key={l} value={l}>Save row {l} only</option>)}
+                        <option value="all">Save all of them</option>
+                        <option value="none">Skip them</option>
+                      </select>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
+
           <div className="card">
             <div className="card-h">
               <h3>{step()}. Check and save</h3>
@@ -250,6 +328,7 @@ export function UploadLogins({ accounts, others, saved }: { accounts: MatchAccou
               <div><b className="num">{t.toClients}</b> {t.toClients === 1 ? "login" : "logins"} to CRM clients</div>
               <div><b className="num">{t.toOthers}</b> to Other clients <span className="muted">({plural(t.newOtherNames, "new name")})</span></div>
               <div><b className="num">{t.skipped}</b> skipped{t.skipped ? ":" : ""} {Object.entries(t.skippedWhy).map(([why, n]) => `${n} ${why.toLowerCase()}`).join(" · ")}</div>
+              {t.movedToNote ? <div className="small muted" style={{ flexBasis: "100%" }}>{plural(t.movedToNote, "login page")} that {t.movedToNote === 1 ? "is" : "are"} not a web address will be saved at the start of the login&apos;s note instead.</div> : null}
             </div>
             {result ? (
               <div className={`banner ${result.failed.length ? "warn" : "ok"} vault-banner`} role="status" style={{ margin: "0 16px 12px" }}>
@@ -260,13 +339,14 @@ export function UploadLogins({ accounts, others, saved }: { accounts: MatchAccou
               </div>
             ) : null}
             <div className="tablewrap">
-              <table className="tbl compact vault-tbl">
+              <table className="tbl compact vault-tbl up-tbl">
                 <thead>
                   <tr>
                     <th scope="col">Row</th>
                     <th scope="col">Client in the sheet</th>
                     <th scope="col">Goes to</th>
                     <th scope="col">Login</th>
+                    <th scope="col">Login page</th>
                     <th scope="col">Type</th>
                     <th scope="col">Username</th>
                     <th scope="col">Password</th>
@@ -274,7 +354,7 @@ export function UploadLogins({ accounts, others, saved }: { accounts: MatchAccou
                   </tr>
                 </thead>
                 <tbody>
-                  {plan.planned.map(({ row: r, target, skip }) => (
+                  {plan.planned.map(({ row: r, target, skip, url, movedToNote }) => (
                     <tr key={r.line}>
                       <td data-label="Row" className="mono">{r.line}</td>
                       <td data-label="Client in the sheet">{r.client || <span className="vault-sub">blank</span>}</td>
@@ -282,6 +362,7 @@ export function UploadLogins({ accounts, others, saved }: { accounts: MatchAccou
                         {!target ? <span className="vault-sub">—</span> : target.to === "account" ? byId.get(target.id) : <>{target.name} <span className="pill muted vault-other">Other client</span></>}
                       </td>
                       <td data-label="Login">{defaultLoginName(r)}</td>
+                      <td data-label="Login page" className="up-page">{movedToNote ? <span className="pill warn">Login page moved to the note</span> : url ? <span className="mono small">{url}</span> : <span className="vault-sub">blank</span>}</td>
                       <td data-label="Type">
                         <label className="sr-only" htmlFor={`type-${r.line}`}>Type for row {r.line}</label>
                         <select id={`type-${r.line}`} value={r.type} onChange={(e) => setTypes({ ...types, [r.line]: e.target.value as LoginType })} style={{ padding: "3px 6px" }}>
@@ -306,9 +387,11 @@ export function UploadLogins({ accounts, others, saved }: { accounts: MatchAccou
 const SKIP_TONE: Record<SkipReason, string> = {
   "No client": "bad",
   "Name not checked yet": "warn",
-  "Login page is not a web address": "bad",
   "Nothing to save": "bad",
   "Login name is too long": "bad",
   "Already saved": "muted",
   "Repeats an earlier row": "muted",
+  "Same login, different password": "warn",
+  "Another row was chosen": "muted",
+  "Skipped by you": "muted",
 };

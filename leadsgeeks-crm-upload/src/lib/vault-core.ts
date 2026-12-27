@@ -48,6 +48,32 @@ export function isWebAddress(u: string | null | undefined): boolean {
   }
 }
 
+/**
+ * The one rule for a link typed by a person (used on screen and by the server's cleanUrl): "" stays "", an http(s)
+ * address passes, a bare domain such as "acme.com/wp-admin" becomes "https://acme.com/wp-admin", and anything else
+ * (other schemes such as javascript: or data:, spaces, plain words) is null: never a link.
+ */
+export function webAddress(raw: string | null | undefined): string | null {
+  const v = String(raw ?? "").trim();
+  if (!v) return "";
+  let out: string | null = null;
+  if (/^https?:\/\/[^\s]+$/i.test(v)) out = v;
+  else if (/^[a-z0-9][^\s:]*$/i.test(v) && v.includes(".")) out = `https://${v}`;
+  return out && out.length <= 2000 && isWebAddress(out) ? out : null;
+}
+
+/** A login page for comparing: host in lower case without "www.", no trailing slash ("" when there is none). */
+export function pageKey(url: string): string {
+  if (!url) return "";
+  try {
+    const x = new URL(url);
+    const host = x.host.toLowerCase().replace(/^www\./, "");
+    return `${host}${x.pathname.replace(/\/+$/, "")}${x.search}`;
+  } catch {
+    return url.trim().toLowerCase();
+  }
+}
+
 /** "3:40 PM" in the viewer's clock. */
 export const timeOfDay = (iso: string) => new Date(iso).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
 
@@ -123,14 +149,6 @@ export type UploadRow = {
   note: string;
 };
 
-export type UploadCheck = {
-  /** the matched client id, or null when the name needs fixing by hand */
-  accountId: string | null;
-  problems: string[];
-  /** same client, type and username as an earlier row in the file or a login already saved */
-  duplicate: "file" | "saved" | null;
-};
-
 export function readUploadRows(rows: string[][], cols: Partial<Record<UploadField, number>>): UploadRow[] {
   const at = (r: string[], f: UploadField) => (cols[f] == null ? "" : String(r[cols[f]!] ?? "").trim());
   return rows
@@ -152,41 +170,6 @@ export function readUploadRows(rows: string[][], cols: Partial<Record<UploadFiel
     .filter((r) => r.client || r.name || r.username || r.password || r.url);
 }
 
-export const dupKey = (accountId: string, type: string, username: string) => `${accountId}|${type}|${username.trim().toLowerCase()}`;
-
-/**
- * Matches each row to a client (exact name ignoring case and spacing, or the admin's hand-picked fix) and marks
- * problems and duplicates. Rows with problems are not saved; duplicates are skipped unless the admin keeps them.
- */
-export function checkUploadRows(
-  rows: UploadRow[],
-  accounts: { id: string; business: string }[],
-  fixes: Record<string, string>,
-  saved: { account_id: string; type: string; username: string }[],
-): UploadCheck[] {
-  const byName = new Map<string, string[]>();
-  for (const a of accounts) byName.set(nameKey(a.business), [...(byName.get(nameKey(a.business)) ?? []), a.id]);
-  const seen = new Set(saved.map((s) => dupKey(s.account_id, s.type, s.username)));
-  const inFile = new Set<string>();
-  return rows.map((r) => {
-    const problems: string[] = [];
-    const ids = byName.get(nameKey(r.client)) ?? [];
-    const accountId = fixes[nameKey(r.client)] || (ids.length === 1 ? ids[0] : null);
-    if (!r.client) problems.push("No client");
-    else if (!accountId) problems.push(ids.length > 1 ? "Two clients have this name: pick one" : "Client not found: pick one");
-    if (r.url && !isWebAddress(r.url)) problems.push("Login page is not a web address");
-    if (!r.username && !r.password && !r.url) problems.push("Nothing to save");
-    if (r.name.length > 120) problems.push("Login name is too long");
-    let duplicate: UploadCheck["duplicate"] = null;
-    if (accountId && (r.username || r.password)) {
-      const k = dupKey(accountId, r.type, r.username);
-      if (seen.has(k)) duplicate = "saved";
-      else if (inFile.has(k)) duplicate = "file";
-      inFile.add(k);
-    }
-    return { accountId, problems, duplicate };
-  });
-}
 
 /** The name a login gets when the spreadsheet has none: its type and username. */
 export const defaultLoginName = (r: { name: string; type: string; username: string }) => (r.name || `${r.type}${r.username ? ` (${r.username})` : ""}`).slice(0, 120);
@@ -331,45 +314,103 @@ export function defaultTarget(m: NameMatch): UploadTarget | null {
   return null;
 }
 
-export type SkipReason = "No client" | "Name not checked yet" | "Login page is not a web address" | "Nothing to save" | "Login name is too long" | "Already saved" | "Repeats an earlier row";
+export type SkipReason =
+  | "No client"
+  | "Name not checked yet"
+  | "Nothing to save"
+  | "Login name is too long"
+  | "Already saved"
+  | "Repeats an earlier row"
+  | "Same login, different password"
+  | "Another row was chosen"
+  | "Skipped by you";
 
-export type PlannedRow = { row: UploadRow; target: UploadTarget | null; skip: SkipReason | null };
+export type PlannedRow = {
+  row: UploadRow;
+  target: UploadTarget | null;
+  skip: SkipReason | null;
+  /** the login page to save: completed to https:// when typed without it, "" when there is none or it moved */
+  url: string;
+  /** the login page text was not a web address: it is saved at the start of the note instead */
+  movedToNote: boolean;
+};
 
-/** The key that spots a login already saved: same place, same type, same username. */
+/** Where a login is kept, for spotting the same login twice: a CRM client, or an other client by name. */
 export const placeKey = (t: UploadTarget) => (t.to === "account" ? t.id : `other:${nameKey(t.name)}`);
+
+/** Same place, same type, same username (any case) and same login page (see pageKey): the same login. */
+export const loginKey = (place: string, type: string, username: string, url: string) => `${place}|${type}|${username.trim().toLowerCase()}|${pageKey(url)}`;
+
+/** The note to save for a row whose login page text moved: that text first, then the row's own note. */
+export function noteWithPage(row: UploadRow, movedToNote: boolean): string {
+  if (!movedToNote) return row.note;
+  return `Login page (as written in the sheet): ${row.url}${row.note ? `\n${row.note}` : ""}`;
+}
+
+/** Rows in the file that are the same login with different passwords; the admin picks one, all, or none. */
+export type PasswordClash = { key: string; lines: number[]; target: UploadTarget; type: string; username: string; url: string };
+export type ClashPick = number | "all" | "none";
 
 /**
  * What saving would do, row by row, with plain totals: logins to CRM clients, to Other clients (and how many names
- * are new), and rows skipped with the reason. `saved` lists logins already in the vault by placeKey, type, username.
+ * are new), and rows skipped with the reason. `saved` lists logins already in the vault (place, type, username,
+ * page). Login pages typed without https:// are completed; text that is not an address moves into the note, so the
+ * login is not lost. Rows that are the same login with different passwords wait for the admin's pick in `picks`.
  */
 export function planUpload(
   rows: UploadRow[],
   matches: NameMatch[],
   choices: Record<string, UploadTarget | null | undefined>,
-  saved: { place: string; type: string; username: string }[],
+  saved: { place: string; type: string; username: string; url: string }[],
   existingOthers: { name: string }[],
   keepDupes = false,
+  picks: Record<string, ClashPick | undefined> = {},
 ) {
   const byKey = new Map(matches.map((m) => [m.key, m]));
-  const seen = new Set(saved.map((s) => `${s.place}|${s.type}|${s.username.trim().toLowerCase()}`));
-  const inFile = new Set<string>();
+  const seen = new Set(saved.map((s) => loginKey(s.place, s.type, s.username, s.url)));
   const planned: PlannedRow[] = rows.map((r) => {
     const m = r.client ? byKey.get(nameKey(r.client)) : undefined;
     const target = m ? (choices[m.key] !== undefined ? choices[m.key]! : defaultTarget(m)) : null;
+    const page = webAddress(r.url);
+    const url = page ?? "";
+    const movedToNote = page === null;
     let skip: SkipReason | null = null;
     if (!r.client) skip = "No client";
     else if (!target || (target.to === "other" && !target.name.trim())) skip = "Name not checked yet";
-    else if (r.url && !isWebAddress(r.url)) skip = "Login page is not a web address";
     else if (!r.username && !r.password && !r.url) skip = "Nothing to save";
     else if (r.name.length > 120) skip = "Login name is too long";
-    if (!skip && target && (r.username || r.password)) {
-      const k = `${placeKey(target)}|${r.type}|${r.username.trim().toLowerCase()}`;
-      if (seen.has(k)) skip = keepDupes ? null : "Already saved";
-      else if (inFile.has(k)) skip = keepDupes ? null : "Repeats an earlier row";
-      inFile.add(k);
-    }
-    return { row: r, target: skip === "No client" ? null : target, skip };
+    return { row: r, target: skip === "No client" ? null : target, skip, url, movedToNote };
   });
+  // the same login more than once: already in the vault, repeated in the file, or repeated with another password
+  const groups = new Map<string, PlannedRow[]>();
+  for (const p of planned) {
+    if (p.skip || !p.target) continue;
+    const k = loginKey(placeKey(p.target), p.row.type, p.row.username, p.url);
+    groups.set(k, [...(groups.get(k) ?? []), p]);
+  }
+  const clashes: PasswordClash[] = [];
+  for (const [k, g] of groups) {
+    if (seen.has(k)) {
+      if (!keepDupes) for (const p of g) p.skip = "Already saved";
+      continue;
+    }
+    if (new Set(g.map((p) => p.row.password)).size > 1) {
+      const t = g[0];
+      clashes.push({ key: k, lines: g.map((p) => p.row.line), target: t.target!, type: t.row.type, username: t.row.username, url: t.url });
+      const pick = picks[k];
+      const kept = new Set<string>();
+      for (const p of g) {
+        if (pick === undefined) p.skip = "Same login, different password";
+        else if (pick === "none") p.skip = "Skipped by you";
+        else if (pick === "all") {
+          if (kept.has(p.row.password) && !keepDupes) p.skip = "Repeats an earlier row";
+          kept.add(p.row.password);
+        } else if (p.row.line !== pick) p.skip = "Another row was chosen";
+      }
+      continue;
+    }
+    if (!keepDupes) for (const p of g.slice(1)) p.skip = "Repeats an earlier row";
+  }
   const go = planned.filter((p) => !p.skip);
   const known = new Set(existingOthers.map((o) => nameKey(o.name)));
   const otherNames = new Set(go.filter((p) => p.target!.to === "other").map((p) => nameKey((p.target as { name: string }).name)));
@@ -377,6 +418,7 @@ export function planUpload(
   for (const p of planned) if (p.skip) skipped[p.skip] = (skipped[p.skip] ?? 0) + 1;
   return {
     planned,
+    clashes,
     totals: {
       toClients: go.filter((p) => p.target!.to === "account").length,
       toOthers: go.filter((p) => p.target!.to === "other").length,
@@ -384,6 +426,8 @@ export function planUpload(
       skipped: planned.length - go.length,
       skippedWhy: skipped,
       toCheck: matches.filter((m) => m.kind === "check" && !choices[m.key]).length,
+      toPick: clashes.filter((c) => picks[c.key] === undefined).length,
+      movedToNote: go.filter((p) => p.movedToNote).length,
     },
   };
 }

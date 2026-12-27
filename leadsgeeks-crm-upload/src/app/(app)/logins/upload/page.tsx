@@ -19,11 +19,11 @@ export default async function UploadLoginsPage() {
     );
   const supabase = await createClient();
   const [{ data: accounts }, saved, others, oSaved] = await Promise.all([supabase.from("accounts").select("id, business, website").order("business"), vaultLogins(), otherClients(), otherLogins()]);
-  // what is already in the vault, by place (a CRM client, or an other client by name), type and username
+  // what is already in the vault, by place (a CRM client, or an other client by name), type, username and login page
   const otherKey = new Map(others.map((o) => [o.id, `other:${nameKey(o.name)}`]));
   const already = [
-    ...saved.flatMap((l) => (l.account_id ? [{ place: l.account_id, type: l.type, username: l.username }] : [])),
-    ...oSaved.flatMap((l) => (l.other_client_id && otherKey.has(l.other_client_id) ? [{ place: otherKey.get(l.other_client_id)!, type: l.type, username: l.username }] : [])),
+    ...saved.flatMap((l) => (l.account_id ? [{ place: l.account_id, type: l.type, username: l.username, url: l.login_url }] : [])),
+    ...oSaved.flatMap((l) => (l.other_client_id && otherKey.has(l.other_client_id) ? [{ place: otherKey.get(l.other_client_id)!, type: l.type, username: l.username, url: l.login_url }] : [])),
   ];
   return (
     <>

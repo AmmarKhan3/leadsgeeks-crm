@@ -12,7 +12,8 @@ import {
   toLoginType,
   guessColumns,
   readUploadRows,
-  checkUploadRows,
+  planUpload,
+  matchClientNames,
   defaultLoginName,
   isWebAddress,
   requestText,
@@ -77,40 +78,41 @@ test("upload: columns are guessed from the headers", () => {
   assert.deepEqual(cols, { client: 0, name: 1, url: 2, username: 3, password: 4, note: 5, type: 6 });
 });
 
-test("upload: names match ignoring case and spacing; wrong names, blanks, duplicates and bad links are caught", () => {
+test("upload: names match ignoring case and spacing; blanks, duplicates and odd login pages are handled", () => {
   const sheet = [
     ["acme plumbing", "WP", "https://acme.com/wp-admin", "admin@acme", "Pa ss1", "", "Website"],
     ["  BEST roofing ", "GHL", "", "ops@best", "pw2", "", "GoHighLevel"],
-    ["Acme Plumbng", "Hosting", "", "h@acme", "pw3", "", "Hosting"], // misspelt client
+    ["Acme Plumbng", "Hosting", "", "h@acme", "pw3", "", "Hosting"], // misspelt client: the admin checks it
     ["", "", "", "", "", "", ""], // blank row: dropped
-    ["Acme Plumbing", "WP again", "", "ADMIN@acme", "pw4", "", "Website"], // same client, type, username as row 1
+    ["Acme Plumbing", "WP again", "acme.com/wp-admin/", "ADMIN@acme", "Pa ss1", "", "Website"], // same login as row 1
     ["Acme Plumbing", "Domain", "", "", "", "", "Domain"], // nothing to save
-    ["Twin Co", "Ads", "", "x@twin", "pw5", "", "Ads"], // two clients have this name
-    ["Acme Plumbing", "Bad link", "javascript:alert(1)", "u@acme", "pw6", "", "Other"],
+    ["Twin Co", "Ads", "", "x@twin", "pw5", "", "Ads"], // two clients have this name: the admin checks it
+    ["Acme Plumbing", "Bad link", "javascript:alert(1)", "u@acme", "pw6", "", "Other"], // kept, page moved to the note
     ["Acme Plumbing", "Already there", "", "g@acme", "pw7", "", "Google"], // saved before
   ];
   const cols = { client: 0, name: 1, url: 2, username: 3, password: 4, note: 5, type: 6 };
   const rows = readUploadRows(sheet, cols);
   assert.equal(rows.length, 8);
   assert.equal(rows[0]!.password, "Pa ss1"); // inner spaces kept
-  const saved = [{ account_id: "A", type: "Google", username: "g@acme" }];
-  let checks = checkUploadRows(rows, accounts, {}, saved);
-  const view = () => checks.map((c, i) => [rows[i]!.line, c.accountId, c.problems.join("|"), c.duplicate]);
+  const accts = accounts.map((a) => ({ ...a, website: null }));
+  const saved = [{ place: "A", type: "Google", username: "g@acme", url: "" }];
+  const m = matchClientNames(rows, accts, []);
+  const p = planUpload(rows, m, {}, saved, []);
+  const view = () => p.planned.map((x) => [x.row.line, x.target?.to === "account" ? x.target.id : null, x.skip, x.url, x.movedToNote]);
   assert.deepEqual(view(), [
-    [1, "A", "", null],
-    [2, "B", "", null],
-    [3, null, "Client not found: pick one", null],
-    [5, "A", "", "file"],
-    [6, "A", "Nothing to save", null],
-    [7, null, "Two clients have this name: pick one", null],
-    [8, "A", "Login page is not a web address", null],
-    [9, "A", "", "saved"],
+    [1, "A", null, "https://acme.com/wp-admin", false],
+    [2, "B", null, "", false],
+    [3, null, "Name not checked yet", "", false],
+    [5, "A", "Repeats an earlier row", "https://acme.com/wp-admin/", false],
+    [6, "A", "Nothing to save", "", false],
+    [7, null, "Name not checked yet", "", false],
+    [8, "A", null, "", true],
+    [9, "A", "Already saved", "", false],
   ]);
-  // fixing names by hand
-  checks = checkUploadRows(rows, accounts, { "acme plumbng": "A", "twin co": "C2" }, saved);
-  assert.equal(checks[2]!.accountId, "A");
-  assert.deepEqual(checks[2]!.problems, []);
-  assert.equal(checks[5]!.accountId, "C2");
+  // the admin decides the two names
+  const p2 = planUpload(rows, m, { "acme plumbng": { to: "account", id: "A" }, "twin co": { to: "account", id: "C2" } }, saved, []);
+  assert.equal(p2.planned[2]!.skip, null);
+  assert.equal(p2.planned[5]!.skip, null);
   assert.equal(defaultLoginName({ name: "", type: "Hosting", username: "h@x" }), "Hosting (h@x)");
 });
 

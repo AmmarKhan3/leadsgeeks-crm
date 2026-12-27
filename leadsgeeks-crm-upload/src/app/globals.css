@@ -412,6 +412,25 @@
     min-width: 24ch;
     flex: 0 1 auto;
   }
+  .up-tbl td select {
+    min-width: 116px;
+  }
+  .up-tbl .up-page {
+    max-width: 240px;
+  }
+  .up-tbl td.up-page,
+  .up-page .mono {
+    white-space: normal;
+  }
+  .up-page .mono {
+    display: inline-block;
+    max-width: 240px;
+    overflow-wrap: anywhere;
+    word-break: break-all;
+  }
+  .up-tbl .pill {
+    white-space: nowrap;
+  }
   .up-totals {
     display: flex;
     flex-wrap: wrap;
@@ -433,6 +452,13 @@
     border-bottom: 0;
   }
   @media (max-width: 720px) {
+    .up-page .mono {
+      max-width: 100%;
+    }
+    .up-tbl .up-page .pill {
+      white-space: normal;
+      text-align: left;
+    }
     .up-n {
       min-width: 0;
       flex-basis: 100%;
