@@ -431,7 +431,7 @@ function EditLogin({ accountId, login, itemKey, website, access, onClose }: { ac
         <div className="form-grid" style={{ gap: 12 }}>
           <div className="field">
             <label htmlFor="vl-name">Name</label>
-            <input id="vl-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={120} required placeholder="WordPress admin" />
+            <input type="text" id="vl-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={120} required placeholder="WordPress admin" />
           </div>
           <div className="field">
             <label htmlFor="vl-type">Type</label>
@@ -447,7 +447,7 @@ function EditLogin({ accountId, login, itemKey, website, access, onClose }: { ac
         <div className="form-grid" style={{ gap: 12 }}>
           <div className="field">
             <label htmlFor="vl-user">Username or email</label>
-            <input id="vl-user" value={username} onChange={(e) => setUsername(e.target.value)} maxLength={320} autoComplete="off" />
+            <input type="text" id="vl-user" value={username} onChange={(e) => setUsername(e.target.value)} maxLength={320} autoComplete="off" />
           </div>
           <div className="field">
             <label htmlFor="vl-pw">{editing ? "New password" : "Password"}</label>

@@ -35,7 +35,7 @@ export default async function EditAccountPage({ params }: { params: Promise<{ id
         <div className="card">
           <div className="card-h"><h3>Business</h3></div>
           <div className="card-b form-grid">
-            <div className="field span2"><label>Business name *</label><input name="business" defaultValue={a.business} required /></div>
+            <div className="field span2"><label>Business name *</label><input type="text" name="business" defaultValue={a.business} required /></div>
             <div className="field">
               <label>Industry *</label>
               <select name="industry" defaultValue={a.industry} required>
@@ -44,11 +44,11 @@ export default async function EditAccountPage({ params }: { params: Promise<{ id
                 ))}
               </select>
             </div>
-            <div className="field"><label>If Other, which industry?</label><input name="industry_other" defaultValue={a.industry_other ?? ""} /></div>
+            <div className="field"><label>If Other, which industry?</label><input type="text" name="industry_other" defaultValue={a.industry_other ?? ""} /></div>
             <div className="field"><label>Business phone</label><input name="phone" type="tel" defaultValue={a.phone ?? ""} /></div>
             <div className="field"><label>Business email</label><input name="email" type="email" defaultValue={a.email ?? ""} /></div>
-            <div className="field span2"><label>Street</label><input name="street" defaultValue={a.street ?? ""} /></div>
-            <div className="field"><label>City *</label><input name="city" defaultValue={a.city ?? ""} required /></div>
+            <div className="field span2"><label>Street</label><input type="text" name="street" defaultValue={a.street ?? ""} /></div>
+            <div className="field"><label>City *</label><input type="text" name="city" defaultValue={a.city ?? ""} required /></div>
             <AddressFields country={a.country} state={a.state} zip={a.zip} required />
             <div className="field"><label>Website</label><input name="website" type="url" defaultValue={a.website ?? ""} /></div>
             <div className="field"><label>Google Business Profile link</label><input name="gbp_url" type="url" defaultValue={a.gbp_url ?? ""} /></div>
@@ -62,10 +62,10 @@ export default async function EditAccountPage({ params }: { params: Promise<{ id
             {contacts.map((c, i) => (
               <div key={i} className="form-grid" style={{ gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 8 }}>
                 <input type="hidden" name="contact_id" value={c.id} />
-                <input name="contact_name" defaultValue={c.name} placeholder={i === 0 ? "Primary contact name" : "Name"} />
-                <input name="contact_title" defaultValue={c.title ?? ""} placeholder="Title" />
-                <input name="contact_phone" defaultValue={c.phone ?? ""} placeholder="Phone" />
-                <input name="contact_email" defaultValue={c.email ?? ""} placeholder="Email" />
+                <input type="text" name="contact_name" defaultValue={c.name} placeholder={i === 0 ? "Primary contact name" : "Name"} />
+                <input type="text" name="contact_title" defaultValue={c.title ?? ""} placeholder="Title" />
+                <input type="text" name="contact_phone" defaultValue={c.phone ?? ""} placeholder="Phone" />
+                <input type="text" name="contact_email" defaultValue={c.email ?? ""} placeholder="Email" />
               </div>
             ))}
           </div>
@@ -81,7 +81,7 @@ export default async function EditAccountPage({ params }: { params: Promise<{ id
                 </label>
               ))}
             </div>
-            <div className="field"><label>Other service</label><input name="service_other" defaultValue={a.service_other ?? ""} placeholder="What else do we handle?" /></div>
+            <div className="field"><label>Other service</label><input type="text" name="service_other" defaultValue={a.service_other ?? ""} placeholder="What else do we handle?" /></div>
             <div className="form-grid">
               {(["built_by", "hosted_by", "domain_by"] as const).map((k) => (
                 <div key={k} className="form-grid" style={{ gap: 8 }}>
@@ -91,7 +91,7 @@ export default async function EditAccountPage({ params }: { params: Promise<{ id
                       {OWNERS.map(([v, l]) => <option key={v} value={v}>{k === "domain_by" && v === "agency" ? "Third party" : l}</option>)}
                     </select>
                   </div>
-                  <div className="field"><label>Who (if other)</label><input name={`${k}_name`} defaultValue={a[`${k}_name`] ?? ""} /></div>
+                  <div className="field"><label>Who (if other)</label><input type="text" name={`${k}_name`} defaultValue={a[`${k}_name`] ?? ""} /></div>
                 </div>
               ))}
               <div className="field">

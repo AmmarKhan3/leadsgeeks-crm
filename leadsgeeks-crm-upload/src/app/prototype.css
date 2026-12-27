@@ -178,7 +178,7 @@ table.tbl { width: 100%; border-collapse: collapse; }
 .filters select, .filters input { padding: 7px 10px; }
 .filters .search { width: 260px; }
 
-input[type=text], input[type=email], input[type=password], input[type=url], input[type=tel], input[type=number], input[type=date], input[type=month], select, textarea {
+input:not([type]), input[type=text], input[type=email], input[type=password], input[type=url], input[type=tel], input[type=number], input[type=date], input[type=month], select, textarea {
   width: 100%; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface);
 }
 input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
@@ -760,7 +760,7 @@ details > summary { border-radius: var(--radius); }
   .check, .switch { min-height: 44px; }
   .check input[type=checkbox], .tbl input[type=checkbox] { width: 20px; height: 20px; }
   /* 16 px inputs so iPhones do not zoom */
-  input[type=text], input[type=email], input[type=password], input[type=url], input[type=tel], input[type=number], input[type=date], input[type=month], input[type=search], select, textarea { font-size: 16px; min-height: 44px; }
+  input:not([type]), input[type=text], input[type=email], input[type=password], input[type=url], input[type=tel], input[type=number], input[type=date], input[type=month], input[type=search], select, textarea { font-size: 16px; min-height: 44px; }
   .ck-status select { font-size: 16px; }
   .tabs { scrollbar-width: none; }
   /* stacked tables: each row a block, each cell with its column name */
