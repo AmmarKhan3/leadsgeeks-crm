@@ -8,15 +8,17 @@ import { Icon } from "@/components/icons";
 import { SkTable } from "@/components/skeleton";
 import { vaultEnabled } from "@/lib/crypto";
 import { hasLoginsPage, vaultAccess } from "@/lib/vault-core";
-import { askStateFor, clockNow, loginRequests, missingLogins, vaultClients, vaultLogins, type VaultLogin } from "@/lib/vault";
-import { LoginsView, type ClientGroup } from "./logins-view";
+import { askStateFor, clockNow, loginRequests, missingLogins, otherAccess, otherClients, otherLogins, vaultClients, vaultLogins, type VaultLogin } from "@/lib/vault";
+import { createClient } from "@/lib/supabase/server";
+import { AddOtherClient } from "./add-other-client";
+import { LoginsView, type ClientGroup, type MoveTargets } from "./logins-view";
 import { RequestsList } from "./requests-list";
 
 export const metadata = { title: "Logins" };
 
 type Tab = "saved" | "missing" | "requests";
 
-export default async function LoginsPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
+export default async function LoginsPage({ searchParams }: { searchParams: Promise<{ tab?: string; q?: string }> }) {
   const me = (await getProfile())!;
   if (!hasLoginsPage(me.role))
     return (
@@ -47,9 +49,12 @@ export default async function LoginsPage({ searchParams }: { searchParams: Promi
         }
       >
         {me.role === "admin" ? (
-          <Link prefetch={false} className="btn" href="/logins/upload">
-            <Icon n="upload" /> Upload a spreadsheet
-          </Link>
+          <>
+            <AddOtherClient />
+            <Link prefetch={false} className="btn" href="/logins/upload">
+              <Icon n="upload" /> Upload a spreadsheet
+            </Link>
+          </>
         ) : null}
       </PageHead>
       <div className="tabs" style={{ marginBottom: 14 }}>
@@ -60,27 +65,40 @@ export default async function LoginsPage({ searchParams }: { searchParams: Promi
         ))}
       </div>
       <Suspense key={tab} fallback={<SkTable rows={6} cols={4} title />}>
-        {tab === "saved" ? <Saved meId={me.id} role={me.role} /> : tab === "missing" ? <Missing canSave={vaultEnabled()} /> : <Requests meId={me.id} admin={me.role === "admin"} />}
+        {tab === "saved" ? <Saved meId={me.id} role={me.role} q={typeof sp.q === "string" ? sp.q.slice(0, 120) : ""} /> : tab === "missing" ? <Missing canSave={vaultEnabled()} /> : <Requests meId={me.id} admin={me.role === "admin"} />}
       </Suspense>
     </>
   );
 }
 
-async function Saved({ meId, role }: { meId: string; role: string }) {
-  const [clients, logins, requests] = await Promise.all([vaultClients(), vaultLogins(), role === "cs" ? loginRequests({ mineOnly: meId, limit: 100 }) : Promise.resolve([])]);
+async function Saved({ meId, role, q }: { meId: string; role: string; q: string }) {
+  const seesOther = await otherAccess(role);
+  const [clients, logins, requests, others, oLogins, allAccounts] = await Promise.all([
+    vaultClients(),
+    vaultLogins(),
+    role === "cs" ? loginRequests({ mineOnly: meId, limit: 100 }) : Promise.resolve([]),
+    // other clients: only for admins and the people an admin added (the database returns nothing to anyone else)
+    seesOther ? otherClients() : Promise.resolve([]),
+    seesOther ? otherLogins() : Promise.resolve([]),
+    role === "admin" ? createClient().then((s) => s.from("accounts").select("id, business").order("business")).then((r) => (r.data ?? []) as { id: string; business: string }[]) : Promise.resolve([]),
+  ]);
   const byClient = new Map<string, VaultLogin[]>();
-  for (const l of logins) byClient.set(l.account_id, [...(byClient.get(l.account_id) ?? []), l]);
+  for (const l of logins) if (l.account_id) byClient.set(l.account_id, [...(byClient.get(l.account_id) ?? []), l]);
+  const byOther = new Map<string, VaultLogin[]>();
+  for (const l of oLogins) if (l.other_client_id) byOther.set(l.other_client_id, [...(byOther.get(l.other_client_id) ?? []), l]);
   // admins see every client, so only the ones with logins are listed (add the first one from the client's page)
   const groups: ClientGroup[] = clients
     .filter((c) => role !== "admin" || byClient.has(c.id))
     .flatMap((c) => {
       const access = vaultAccess({ id: meId, role }, c);
-      return access ? [{ id: c.id, business: c.business, website: c.website, access, ask: askStateFor(requests, c.id, meId), logins: byClient.get(c.id) ?? [] }] : [];
+      return access ? [{ kind: "account" as const, id: c.id, business: c.business, website: c.website, access, ask: askStateFor(requests, c.id, meId), logins: byClient.get(c.id) ?? [] }] : [];
     });
+  const otherGroups: ClientGroup[] = others.map((o) => ({ kind: "other", id: o.id, business: o.name, website: o.website || null, access: "open", ask: { kind: "none" }, logins: byOther.get(o.id) ?? [] }));
+  const moveTargets: MoveTargets | undefined = role === "admin" ? { accounts: allAccounts, others: others.map((o) => ({ id: o.id, name: o.name })) } : undefined;
   return (
     <>
       {role === "admin" ? <p className="muted small" style={{ margin: "0 0 10px" }}>To add a client&apos;s first login, open the client and use its Logins tab.</p> : null}
-      <LoginsView groups={groups} canSave={vaultEnabled()} layout="page" />
+      <LoginsView groups={[...groups, ...otherGroups]} canSave={vaultEnabled()} layout="page" initialQ={q} moveTargets={moveTargets} />
     </>
   );
 }

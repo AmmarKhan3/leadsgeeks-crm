@@ -193,7 +193,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
 
   async function LoginsTab({ a }: { a: Account }) {
     const [logins, requests] = await Promise.all([vaultLogins(a.id), access === "ask" ? loginRequests({ accountId: a.id, mineOnly: me.id, limit: 20 }) : Promise.resolve([])]);
-    const group = { id: a.id, business: a.business, website: a.website, access: access!, ask: askStateFor(requests, a.id, me.id), logins };
+    const group = { kind: "account" as const, id: a.id, business: a.business, website: a.website, access: access!, ask: askStateFor(requests, a.id, me.id), logins };
     return <LoginsView groups={[group]} canSave={vaultEnabled()} layout="client" addItem={sp.add ?? null} />;
   }
 

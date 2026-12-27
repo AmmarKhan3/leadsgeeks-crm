@@ -12,7 +12,7 @@ const loginRows = cache(async (role: string) => {
   if (!hasLoginsPage(role)) return null;
   const supabase = await createClient();
   const [{ data: logins }, { data: have }] = await Promise.all([
-    supabase.from("vault_logins").select("account_id, item_key"),
+    supabase.from("vault_logins").select("account_id, item_key").not("account_id", "is", null), // CRM clients only, never other clients
     supabase.from("checklist_items").select("account_id, item_key").eq("status", "have"),
   ]);
   return { logins: (logins ?? []) as { account_id: string; item_key: string | null }[], have: ((have ?? []) as { account_id: string; item_key: string }[]).filter((r) => needsLogin(r.item_key)) };

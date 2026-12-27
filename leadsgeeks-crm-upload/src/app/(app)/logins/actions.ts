@@ -6,7 +6,7 @@ import { notify, requireAdmin, requireMember, type Notification } from "@/lib/se
 import { announce } from "@/lib/channel";
 import { vaultDecrypt, vaultEnabled, vaultEncrypt, VAULT_OFF_MESSAGE } from "@/lib/crypto";
 import { cleanUrl } from "@/lib/urls";
-import { decisionText, isLoginType, requestText, type LoginType } from "@/lib/vault-core";
+import { cleanWebsite, decisionText, isLoginType, nameKey, requestText, type LoginType } from "@/lib/vault-core";
 import { itemLabel } from "@/lib/constants";
 
 // Server actions for the logins vault. Each one runs the database's own check (vault_* functions, as the signed-in
@@ -31,6 +31,11 @@ const KNOWN = [
   "Only admins decide password requests",
   "That request is already closed",
   "This password could not be opened.",
+  "No such client",
+  "Admins only",
+  "Pick one place to move it to",
+  "Give the client a name (up to 160 characters)",
+  "Only active team leads and backend people can be added",
   VAULT_OFF_MESSAGE,
 ];
 
@@ -60,7 +65,10 @@ function done(accountId?: string) {
 
 export type LoginInput = {
   id?: string | null;
-  accountId: string;
+  /** the CRM client, or null when otherId is set */
+  accountId: string | null;
+  /** the other client (not an account in the CRM) */
+  otherId?: string | null;
   name: string;
   type: LoginType;
   url: string;
@@ -83,6 +91,24 @@ export async function saveLogin(input: LoginInput): Promise<Result<{ id: string 
     if (input.password != null && input.password.length > 1000) return { ok: false, error: "That password is too long." };
     if (input.note != null && input.note.length > 4000) return { ok: false, error: "That note is too long (4,000 characters at most)." };
     const supabase = await createClient();
+    if (input.otherId) {
+      // an other client's login: no checklist item, its own record (never a CRM client's Timeline)
+      const { data, error } = await supabase.rpc("vault_save_other", {
+        p_id: input.id ?? null,
+        p_other: input.otherId,
+        p_name: name,
+        p_type: input.type,
+        p_url: url,
+        p_username: input.username.trim(),
+        p_password: input.password == null ? null : vaultEncrypt(input.password),
+        p_note: input.note == null ? null : vaultEncrypt(input.note),
+        p_import_key: null,
+      });
+      if (error) return { ok: false, error: safe(error) };
+      done();
+      return { ok: true, id: String(data) };
+    }
+    if (!input.accountId) return { ok: false, error: "No such client" };
     const { data, error } = await supabase.rpc("vault_save", {
       p_id: input.id ?? null,
       p_account: input.accountId,
@@ -104,13 +130,62 @@ export async function saveLogin(input: LoginInput): Promise<Result<{ id: string 
   }
 }
 
-export async function deleteLogin(id: string, accountId: string): Promise<Result> {
+export async function deleteLogin(id: string, accountId: string | null): Promise<Result> {
   try {
     await requireMember();
     const supabase = await createClient();
     const { error } = await supabase.rpc("vault_delete", { p_id: id });
     if (error) return { ok: false, error: safe(error) };
-    done(accountId);
+    done(accountId ?? undefined);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: safe(e) };
+  }
+}
+
+// ---------------------------------------------------------------- other clients (admins)
+
+/** Moves a login between an other client and a CRM client (admins), for rows sorted wrongly. Its history stays. */
+export async function moveLogin(id: string, to: { accountId: string } | { otherId: string }, from: string | null): Promise<Result> {
+  try {
+    await requireAdmin();
+    const supabase = await createClient();
+    const accountId = "accountId" in to ? to.accountId : null;
+    const { error } = await supabase.rpc("vault_move_login", { p_id: id, p_account: accountId, p_other: "otherId" in to ? to.otherId : null });
+    if (error) return { ok: false, error: safe(error) };
+    done(accountId ?? undefined);
+    if (from) revalidatePath(`/accounts/${from}`);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: safe(e) };
+  }
+}
+
+/** Adds an other client (admins): a name and, optionally, a website. Returns the existing one for a name already there. */
+export async function addOtherClient(name: string, website: string): Promise<Result<{ id: string }>> {
+  try {
+    await requireAdmin();
+    const site = website.trim() ? cleanWebsite(website) : "";
+    if (website.trim() && !site) return { ok: false, error: "The website must be a web address, like example.com" };
+    const supabase = await createClient();
+    const { data, error } = await supabase.rpc("vault_other_client", { p_name: name, p_website: site });
+    if (error) return { ok: false, error: safe(error) };
+    done();
+    return { ok: true, id: String(data) };
+  } catch (e) {
+    return { ok: false, error: safe(e) };
+  }
+}
+
+/** "People who can open Other clients' logins" (admins): active team leads and backend people only. */
+export async function setOtherOpener(userId: string, allow: boolean): Promise<Result> {
+  try {
+    await requireAdmin();
+    const supabase = await createClient();
+    const { error } = await supabase.rpc(allow ? "vault_add_opener" : "vault_remove_opener", { p_user: userId });
+    if (error) return { ok: false, error: safe(error) };
+    revalidatePath("/settings");
+    done();
     return { ok: true };
   } catch (e) {
     return { ok: false, error: safe(e) };
@@ -224,7 +299,11 @@ export async function endRequest(requestId: string, accountId: string): Promise<
 export type ImportLogin = {
   /** made in the browser once per row of one upload, so sending the same rows again never adds them twice */
   importKey: string;
-  accountId: string;
+  /** a CRM client, or an other client by name (exactly one) */
+  accountId: string | null;
+  otherName: string | null;
+  /** the other client's website from the sheet, saved only when the name is new or had none */
+  otherWebsite?: string;
   name: string;
   type: LoginType;
   url: string;
@@ -233,35 +312,60 @@ export type ImportLogin = {
   note: string;
 };
 
-export async function importLogins(rows: ImportLogin[]): Promise<Result<{ saved: number; failed: { importKey: string; error: string }[] }>> {
+export async function importLogins(rows: ImportLogin[]): Promise<Result<{ saved: number; toClients: number; toOthers: number; failed: { importKey: string; error: string }[] }>> {
   try {
     await requireAdmin();
     if (!vaultEnabled()) return { ok: false, error: VAULT_OFF_MESSAGE };
     if (!Array.isArray(rows) || rows.length > 2000) return { ok: false, error: "Upload at most 2,000 logins at a time." };
     const supabase = await createClient();
     const failed: { importKey: string; error: string }[] = [];
-    let saved = 0;
+    let toClients = 0;
+    let toOthers = 0;
     const touched = new Set<string>();
+    // other clients first, one call per name (the database returns the existing one for a name already there)
+    const otherIds = new Map<string, string>();
+    const otherErr = new Map<string, string>();
+    const names = new Map<string, { name: string; website: string }>();
+    for (const r of rows) {
+      if (!r.accountId && r.otherName) {
+        const k = nameKey(r.otherName);
+        const cur = names.get(k);
+        if (!cur || (!cur.website && r.otherWebsite)) names.set(k, { name: r.otherName.trim(), website: cleanWebsite(r.otherWebsite ?? "") || cur?.website || "" });
+      }
+    }
+    for (const [k, v] of names) {
+      const { data, error } = await supabase.rpc("vault_other_client", { p_name: v.name, p_website: v.website });
+      if (error) otherErr.set(k, safe(error, "Could not add this client."));
+      else otherIds.set(k, String(data));
+    }
     const one = async (r: ImportLogin) => {
       try {
         if (!/^[A-Za-z0-9-]{8,200}$/.test(r.importKey)) throw new Error("Bad row");
         if (!isLoginType(r.type)) throw new Error("Pick a login type.");
-        const { error } = await supabase.rpc("vault_save", {
+        if (!r.accountId === !r.otherName) throw new Error("Pick one place to move it to");
+        const common = {
           p_id: null,
-          p_account: r.accountId,
           p_name: (r.name || r.type).trim().slice(0, 120),
           p_type: r.type,
           p_url: cleanUrl(r.url, "Login page"),
           p_username: String(r.username ?? "").trim(),
-          p_item_key: null,
           p_password: vaultEncrypt(String(r.password ?? "")),
           p_note: vaultEncrypt(String(r.note ?? "").slice(0, 4000)),
           p_import_key: r.importKey,
-          p_item_label: null,
-        });
-        if (error) throw error;
-        saved++;
-        touched.add(r.accountId);
+        };
+        if (r.accountId) {
+          const { error } = await supabase.rpc("vault_save", { ...common, p_account: r.accountId, p_item_key: null, p_item_label: null });
+          if (error) throw error;
+          toClients++;
+          touched.add(r.accountId);
+        } else {
+          const k = nameKey(r.otherName!);
+          const oid = otherIds.get(k);
+          if (!oid) throw new Error(otherErr.get(k) ?? "No such client");
+          const { error } = await supabase.rpc("vault_save_other", { ...common, p_other: oid });
+          if (error) throw error;
+          toOthers++;
+        }
       } catch (e) {
         failed.push({ importKey: r.importKey, error: safe(e, "Could not save this row.") });
       }
@@ -270,7 +374,7 @@ export async function importLogins(rows: ImportLogin[]): Promise<Result<{ saved:
     for (let i = 0; i < rows.length; i += 8) await Promise.all(rows.slice(i, i + 8).map(one));
     revalidatePath("/logins", "layout");
     touched.forEach((id) => revalidatePath(`/accounts/${id}`));
-    return { ok: true, saved, failed };
+    return { ok: true, saved: toClients + toOthers, toClients, toOthers, failed };
   } catch (e) {
     return { ok: false, error: safe(e) };
   }

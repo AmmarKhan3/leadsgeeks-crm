@@ -390,6 +390,59 @@
   .vault-client:hover {
     text-decoration: underline;
   }
+  /* Other clients (not accounts) and the upload's name checks */
+  .vault-other {
+    margin-left: 8px;
+    font-size: 11px;
+    font-weight: 500;
+    vertical-align: middle;
+  }
+  .up-name {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    padding: 8px 10px;
+    border-radius: 8px;
+  }
+  .up-name.todo {
+    background: var(--warn-soft);
+  }
+  .up-n {
+    min-width: 24ch;
+    flex: 0 1 auto;
+  }
+  .up-totals {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 24px;
+    font-size: 14px;
+  }
+  .up-totals .num {
+    font-size: 18px;
+    margin-right: 2px;
+  }
+  .up-exact > summary {
+    cursor: pointer;
+    list-style: none;
+  }
+  .up-exact > summary::-webkit-details-marker {
+    display: none;
+  }
+  .up-exact:not([open]) > summary {
+    border-bottom: 0;
+  }
+  @media (max-width: 720px) {
+    .up-n {
+      min-width: 0;
+      flex-basis: 100%;
+    }
+    .up-name select,
+    .up-name input {
+      max-width: none !important;
+      flex: 1 1 100%;
+    }
+  }
   .vault-sub,
   .vault-tbl .sub,
   .vault-hint,

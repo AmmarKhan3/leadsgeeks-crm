@@ -16,6 +16,8 @@ import { REMIND_HOURS, ZONES, ZONE_LABEL, hourLabel, remindAtOf, remindAtValue, 
 import { CHANNEL_KINDS, isChannelId, kindOn, readChannelSetting } from "@/lib/channel-core";
 import { fmtDate, fmtDateTime } from "@/lib/format";
 import { MfaButtons } from "./mfa";
+import { OtherOpeners } from "./other-openers";
+import { otherOpeners } from "@/lib/vault";
 
 export const metadata = { title: "Settings" };
 
@@ -96,9 +98,11 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   const remindAt = remindAtOf(me.role, prefs.remind_at);
   const user = await getAuthUser();
   const factor = verifiedTotp(user);
-  const [left, { data: signIns }] = await Promise.all([
+  const [left, { data: signIns }, openers, { data: staff }] = await Promise.all([
     backupCodesLeft(me.id),
     supabase.from("security_log").select("text, at").eq("user_id", me.id).order("at", { ascending: false }).limit(5),
+    me.role === "admin" ? otherOpeners() : Promise.resolve([]),
+    me.role === "admin" ? supabase.from("profiles").select("id, name, role").eq("active", true).in("role", ["lead", "backend"]).order("name") : Promise.resolve({ data: [] }),
   ]);
   const canEmail = canEmailCodes(me.email);
   const usernameLogin = isInternalEmail(me.email);
@@ -179,6 +183,12 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
               <p className="small muted">Client logins are stored encrypted and can only be opened from a session that passed two-step verification. The encryption key is not in the database. Admins, the client&apos;s team lead and its assigned backend people can open them. Customer Success sees the client&apos;s logins, and opens passwords and notes after an admin approves a request, for one hour. Sales sees none. Every open, reveal and copy is written to the client&apos;s log. Copied passwords clear from your clipboard after 30 seconds, and a revealed password hides again after 20 seconds.</p>
             </div>
           </div>
+          {me.role === "admin" ? (
+            <OtherOpeners
+              openers={openers.flatMap((o) => (o.person ? [{ id: o.user_id, name: o.person.name, role: o.person.role }] : []))}
+              candidates={((staff ?? []) as { id: string; name: string; role: string }[])}
+            />
+          ) : null}
           {p.billing ? (
             <div className="card">
               <div className="card-h"><h3>Privacy</h3></div>

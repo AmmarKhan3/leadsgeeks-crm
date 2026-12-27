@@ -17,7 +17,7 @@ export async function finderIndex(): Promise<FinderItem[]> {
   const [{ data }, { data: logins }] = await Promise.all([
     supabase.from("accounts").select("id, business, city, state, phone, email, status").order("business"),
     hasLoginsPage(me.role)
-      ? supabase.from("vault_logins").select("id, account_id, name, type, username, account:accounts(business)").order("name")
+      ? supabase.from("vault_logins").select("id, account_id, other_client_id, name, type, username, account:accounts(business), other:other_clients(name, website)").order("name")
       : Promise.resolve({ data: [] }),
   ]);
   const accounts: FinderItem[] = (data ?? []).map((a) => ({
@@ -30,17 +30,18 @@ export async function finderIndex(): Promise<FinderItem[]> {
     email: a.email ?? "",
     href: `/accounts/${a.id}`,
   }));
-  type L = { id: string; account_id: string; name: string; type: string; username: string; account: { business: string } | null };
+  type L = { id: string; account_id: string | null; other_client_id: string | null; name: string; type: string; username: string; account: { business: string } | null; other: { name: string; website: string } | null };
+  // other clients' logins come back only to admins and the people an admin added (row-level security)
   const vault: FinderItem[] = ((logins ?? []) as unknown as L[]).map((l) => ({
     kind: "login" as const,
     id: l.id,
     title: l.name,
-    sub: [l.account?.business, l.type, l.username].filter(Boolean).join(" · "),
+    sub: [l.account?.business ?? (l.other ? `${l.other.name} (other client)` : ""), l.type, l.username].filter(Boolean).join(" · "),
     city: "",
     phone: "",
     email: l.username,
-    extra: `${l.account?.business ?? ""} ${l.type}`,
-    href: `/accounts/${l.account_id}?tab=logins`,
+    extra: `${l.account?.business ?? l.other?.name ?? ""} ${l.other?.website ?? ""} ${l.type}`,
+    href: l.account_id ? `/accounts/${l.account_id}?tab=logins` : `/logins?q=${encodeURIComponent(l.other?.name ?? l.name)}`,
   }));
   return [...accounts, ...vault];
 }

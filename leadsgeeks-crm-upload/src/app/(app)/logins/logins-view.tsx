@@ -7,9 +7,11 @@ import { Modal } from "@/components/modal";
 import { CHECKLIST_ITEMS, LOGIN_URLS } from "@/lib/constants";
 import { LOGIN_TYPES, isWebAddress, timeOfDay, typeForItem, type LoginType, type VaultAccess } from "@/lib/vault-core";
 import type { AskState, VaultLogin } from "@/lib/vault";
-import { askForPasswords, deleteLogin, endRequest, revealLogin, saveLogin, type RevealAction } from "./actions";
+import { askForPasswords, deleteLogin, endRequest, moveLogin, revealLogin, saveLogin, type RevealAction } from "./actions";
 
 export type ClientGroup = {
+  /** "other": a client who is not an account in the CRM (Other clients) */
+  kind: "account" | "other";
   id: string;
   business: string;
   website: string | null;
@@ -26,30 +28,40 @@ type Props = {
   layout: "page" | "client";
   /** open the add window for this checklist item at once (from the checklist's key icon) */
   addItem?: string | null;
+  /** search text to start with (from the quick finder) */
+  initialQ?: string;
+  /** admins: where a login can be moved (CRM clients and other clients) */
+  moveTargets?: MoveTargets;
 };
+
+export type MoveTargets = { accounts: { id: string; business: string }[]; others: { id: string; name: string }[] };
+type Show = "all" | "account" | "other";
 
 const OFF = "Saving logins is not switched on yet.";
 
-export function LoginsView({ groups, canSave, layout, addItem }: Props) {
-  const [q, setQ] = useState("");
+export function LoginsView({ groups, canSave, layout, addItem, initialQ, moveTargets }: Props) {
+  const [q, setQ] = useState(initialQ ?? "");
   const [type, setType] = useState<LoginType | "all">("all");
-  const [edit, setEdit] = useState<{ accountId: string; login?: VaultLogin; itemKey?: string | null } | null>(
-    addItem && groups[0] && canSave ? { accountId: groups[0].id, itemKey: addItem } : null,
+  const [show, setShow] = useState<Show>("all");
+  const hasOther = groups.some((g) => g.kind === "other");
+  const [edit, setEdit] = useState<{ group: ClientGroup; login?: VaultLogin; itemKey?: string | null } | null>(
+    addItem && groups[0] && canSave ? { group: groups[0], itemKey: addItem } : null,
   );
   const [ask, setAsk] = useState<ClientGroup | null>(null);
 
   const shown = useMemo(() => {
     const t = q.trim().toLowerCase();
     return groups
+      .filter((g) => show === "all" || g.kind === show)
       .map((g) => {
-        const clientHit = !!t && g.business.toLowerCase().includes(t);
+        const clientHit = !!t && (g.business.toLowerCase().includes(t) || (g.website ?? "").toLowerCase().includes(t));
         const logins = g.logins.filter(
           (l) => (type === "all" || l.type === type) && (!t || clientHit || l.username.toLowerCase().includes(t) || l.name.toLowerCase().includes(t) || l.type.toLowerCase().includes(t)),
         );
         return { ...g, logins, hit: clientHit };
       })
       .filter((g) => g.logins.length || (layout === "client") || (!t && type === "all") || g.hit);
-  }, [groups, q, type, layout]);
+  }, [groups, q, type, layout, show]);
 
   const total = groups.reduce((n, g) => n + g.logins.length, 0);
 
@@ -60,9 +72,19 @@ export function LoginsView({ groups, canSave, layout, addItem }: Props) {
           <div className="card-b stack" style={{ gap: 10 }}>
             <div className="filters">
               <label className="sr-only" htmlFor="vault-q">Search logins</label>
-              <input id="vault-q" className="search" type="search" placeholder="Search by client, type or username" value={q} onChange={(e) => setQ(e.target.value)} autoComplete="off" />
+              <input id="vault-q" className="search" type="search" placeholder={hasOther ? "Search by client, website, type or username" : "Search by client, type or username"} value={q} onChange={(e) => setQ(e.target.value)} autoComplete="off" />
               <span className="muted small" aria-live="polite">{shown.reduce((n, g) => n + g.logins.length, 0)} of {total} logins</span>
             </div>
+            {hasOther ? (
+              <div className="chips" role="group" aria-label="Which clients">
+                {([["all", "All clients"], ["account", "CRM clients"], ["other", "Other clients"]] as const).map(([k, label]) => (
+                  <button key={k} type="button" className={`chip ${show === k ? "on" : ""}`} aria-pressed={show === k} onClick={() => setShow(k)}>
+                    {label}
+                    {k !== "all" ? <span className="muted"> {groups.filter((g) => g.kind === k).length}</span> : null}
+                  </button>
+                ))}
+              </div>
+            ) : null}
             <div className="chips" role="group" aria-label="Login type">
               {(["all", ...LOGIN_TYPES] as const).map((t) => (
                 <button key={t} type="button" className={`chip ${type === t ? "on" : ""}`} aria-pressed={type === t} onClick={() => setType(t)}>
@@ -90,10 +112,10 @@ export function LoginsView({ groups, canSave, layout, addItem }: Props) {
           </div>
         </div>
       ) : (
-        shown.map((g) => <ClientLogins key={g.id} g={g} layout={layout} canSave={canSave} onAdd={(itemKey) => setEdit({ accountId: g.id, itemKey })} onEdit={(login) => setEdit({ accountId: g.id, login })} onAsk={() => setAsk(g)} />)
+        shown.map((g) => <ClientLogins key={`${g.kind}-${g.id}`} g={g} layout={layout} canSave={canSave} onAdd={(itemKey) => setEdit({ group: g, itemKey })} onEdit={(login) => setEdit({ group: g, login })} onAsk={() => setAsk(g)} />)
       )}
 
-      {edit ? <EditLogin accountId={edit.accountId} login={edit.login} itemKey={edit.itemKey} website={groups.find((g) => g.id === edit.accountId)?.website ?? null} access={groups.find((g) => g.id === edit.accountId)?.access ?? "ask"} onClose={() => setEdit(null)} /> : null}
+      {edit ? <EditLogin group={edit.group} login={edit.login} itemKey={edit.itemKey} moveTargets={moveTargets} onClose={() => setEdit(null)} /> : null}
       {ask ? <AskWindow g={ask} onClose={() => setAsk(null)} /> : null}
     </div>
   );
@@ -117,7 +139,8 @@ function ClientLogins({ g, layout, canSave, onAdd, onEdit, onAsk }: { g: ClientG
       <div className="card-h">
         <div className="stack" style={{ gap: 2, minWidth: 0 }}>
           <h3 id={`vg-${g.id}`}>
-            {layout === "page" ? <Link prefetch={false} href={`/accounts/${g.id}?tab=logins`} className="vault-client">{g.business}</Link> : "Logins"}
+            {layout !== "page" ? "Logins" : g.kind === "other" ? <span className="vault-client">{g.business}</span> : <Link prefetch={false} href={`/accounts/${g.id}?tab=logins`} className="vault-client">{g.business}</Link>}
+            {g.kind === "other" ? <span className="pill muted vault-other">Other client</span> : null}
           </h3>
           {layout === "page" && isWebAddress(g.website) ? <span className="muted small vault-sub">{g.website!.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "")}</span> : null}
         </div>
@@ -379,7 +402,10 @@ function AskWindow({ g, onClose }: { g: ClientGroup; onClose: () => void }) {
   );
 }
 
-function EditLogin({ accountId, login, itemKey, website, access, onClose }: { accountId: string; login?: VaultLogin; itemKey?: string | null; website: string | null; access: "open" | "ask"; onClose: () => void }) {
+function EditLogin({ group, login, itemKey, moveTargets, onClose }: { group: ClientGroup; login?: VaultLogin; itemKey?: string | null; moveTargets?: MoveTargets; onClose: () => void }) {
+  const other = group.kind === "other";
+  const accountId = other ? null : group.id;
+  const { website, access } = group;
   const startItem = login?.item_key ?? itemKey ?? "";
   const [item, setItem] = useState(startItem);
   const site = (website ?? "").replace(/^https?:\/\/(www\.)?/, "").replace(/\/.*$/, "") || "client-site.com";
@@ -414,11 +440,12 @@ function EditLogin({ accountId, login, itemKey, website, access, onClose }: { ac
             const r = await saveLogin({
               id: login?.id ?? null,
               accountId,
+              otherId: other ? group.id : null,
               name,
               type,
               url,
               username,
-              itemKey: item || null,
+              itemKey: other ? null : item || null,
               // editing: an empty box keeps what is saved (nobody has to see the old one to replace it)
               password: removePw ? "" : password ? password : editing ? null : "",
               note: removeNote ? "" : noteText ? noteText : editing ? null : "",
@@ -469,14 +496,15 @@ function EditLogin({ accountId, login, itemKey, website, access, onClose }: { ac
             <label className="row small" style={{ gap: 6 }}><input type="checkbox" checked={removeNote} onChange={(e) => { setRemoveNote(e.target.checked); if (e.target.checked) setNoteText(""); }} /> Remove the saved note</label>
           ) : null}
         </div>
-        <div className="field">
+        {other ? null : <div className="field">
           <label htmlFor="vl-item">Checklist item <span className="muted" style={{ fontWeight: 400 }}>(optional)</span></label>
           <select id="vl-item" value={item} onChange={(e) => { setItem(e.target.value); if (!editing && e.target.value) setType(typeForItem(e.target.value)); }}>
             <option value="">None</option>
             {CHECKLIST_ITEMS.map((i) => <option key={i.key} value={i.key}>{i.label}</option>)}
           </select>
           <span className="hint vault-hint">Saving a login linked to an item marks that item &quot;Have it&quot;.</span>
-        </div>
+        </div>}
+        {editing && moveTargets ? <MoveLogin login={login} group={group} targets={moveTargets} onMoved={onClose} /> : null}
         {err ? <div className="small vault-err" role="alert">{err}</div> : null}
         <div className="modal-f" style={{ margin: "6px -20px -20px", borderTop: "1px solid var(--line)" }}>
           <button type="button" className="btn" onClick={onClose}>Cancel</button>
@@ -484,5 +512,50 @@ function EditLogin({ accountId, login, itemKey, website, access, onClose }: { ac
         </div>
       </form>
     </Modal>
+  );
+}
+
+/**
+ * Admins: move a login to another place (a CRM client or an other client), for rows sorted wrongly. The login keeps
+ * its history; a CRM client's Timeline says only that a login moved in or out.
+ */
+function MoveLogin({ login, group, targets, onMoved }: { login: VaultLogin; group: ClientGroup; targets: MoveTargets; onMoved: () => void }) {
+  const [to, setTo] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, start] = useTransition();
+  const here = `${group.kind === "other" ? "o" : "a"}:${group.id}`;
+  return (
+    <div className="field vault-move">
+      <label htmlFor="vl-move">Move to another client <span className="muted" style={{ fontWeight: 400 }}>(admins)</span></label>
+      <div className="row" style={{ gap: 6, flexWrap: "nowrap" }}>
+        <select id="vl-move" value={to} onChange={(e) => setTo(e.target.value)} style={{ flex: 1, minWidth: 0 }}>
+          <option value="">Keep it with {group.business}</option>
+          <optgroup label="CRM clients">
+            {targets.accounts.filter((a) => `a:${a.id}` !== here).map((a) => <option key={a.id} value={`a:${a.id}`}>{a.business}</option>)}
+          </optgroup>
+          <optgroup label="Other clients">
+            {targets.others.filter((o) => `o:${o.id}` !== here).map((o) => <option key={o.id} value={`o:${o.id}`}>{o.name}</option>)}
+          </optgroup>
+        </select>
+        <button
+          type="button"
+          className="btn sm"
+          disabled={!to || busy}
+          onClick={() =>
+            start(async () => {
+              setErr("");
+              const id = to.slice(2);
+              const r = await moveLogin(login.id, to.startsWith("a:") ? { accountId: id } : { otherId: id }, login.account_id);
+              if (r.ok) onMoved();
+              else setErr(r.error);
+            })
+          }
+        >
+          {busy ? "Moving…" : "Move"}
+        </button>
+      </div>
+      <span className="hint vault-hint">Moves this login only, with its history. Unsaved changes above are not kept.</span>
+      {err ? <span className="small vault-err" role="alert">{err}</span> : null}
+    </div>
   );
 }

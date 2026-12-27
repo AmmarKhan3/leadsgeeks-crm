@@ -10,7 +10,9 @@ import type { LoginType } from "@/lib/vault-core";
 
 export type VaultLogin = {
   id: string;
-  account_id: string;
+  /** the CRM client it belongs to, or null for an other client's login */
+  account_id: string | null;
+  other_client_id: string | null;
   name: string;
   type: LoginType;
   login_url: string;
@@ -48,7 +50,7 @@ export type LoginRequest = {
   decider: { name: string } | null;
 };
 
-const LOGIN_COLS = "id, account_id, name, type, login_url, username, item_key, has_password, has_note, updated_at, updater:profiles!vault_logins_updated_by_fkey(name)";
+const LOGIN_COLS = "id, account_id, other_client_id, name, type, login_url, username, item_key, has_password, has_note, updated_at, updater:profiles!vault_logins_updated_by_fkey(name)";
 const REQUEST_COLS =
   "id, account_id, requested_by, reason, status, requested_at, decided_at, expires_at, ended_at, ended_reason, account:accounts(business), requester:profiles!login_requests_requested_by_fkey(name), decider:profiles!login_requests_decided_by_fkey(name)";
 
@@ -70,12 +72,46 @@ export const vaultClients = cache(async (): Promise<VaultClient[]> => {
   return out.sort((a, b) => a.business.localeCompare(b.business));
 });
 
+/** CRM clients' logins (one client's, or all the person may see). Other clients' logins: otherLogins(). */
 export async function vaultLogins(accountId?: string): Promise<VaultLogin[]> {
   const supabase = await createClient();
   let q = supabase.from("vault_logins").select(LOGIN_COLS).order("name");
-  if (accountId) q = q.eq("account_id", accountId);
+  q = accountId ? q.eq("account_id", accountId) : q.not("account_id", "is", null);
   const { data } = await q;
   return (data ?? []) as unknown as VaultLogin[];
+}
+
+// ---------------------------------------------------------------- other clients (not accounts)
+
+export type OtherClient = { id: string; name: string; website: string };
+
+/** Whether the person may see and open other clients' logins (admins, and the people an admin added). */
+export const otherAccess = cache(async (role: string): Promise<boolean> => {
+  if (role === "admin") return true;
+  if (role !== "lead" && role !== "backend") return false;
+  const supabase = await createClient();
+  const { data } = await supabase.rpc("other_access");
+  return data === "open";
+});
+
+/** Other clients, for people with access (row-level security returns none to anyone else). */
+export const otherClients = cache(async (): Promise<OtherClient[]> => {
+  const supabase = await createClient();
+  const { data } = await supabase.from("other_clients").select("id, name, website").order("name");
+  return (data ?? []) as OtherClient[];
+});
+
+export async function otherLogins(): Promise<VaultLogin[]> {
+  const supabase = await createClient();
+  const { data } = await supabase.from("vault_logins").select(LOGIN_COLS).not("other_client_id", "is", null).order("name");
+  return (data ?? []) as unknown as VaultLogin[];
+}
+
+/** The people an admin allowed to open other clients' logins (admins only; empty for anyone else). */
+export async function otherOpeners(): Promise<{ user_id: string; added_at: string; person: { name: string; role: string; active: boolean } | null }[]> {
+  const supabase = await createClient();
+  const { data } = await supabase.from("other_client_openers").select("user_id, added_at, person:profiles!other_client_openers_user_id_fkey(name, role, active)").order("added_at");
+  return (data ?? []) as unknown as { user_id: string; added_at: string; person: { name: string; role: string; active: boolean } | null }[];
 }
 
 /** Admins: every request. Everyone else: their own. Newest first. */
