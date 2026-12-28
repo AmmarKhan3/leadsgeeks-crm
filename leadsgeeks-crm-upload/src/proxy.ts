@@ -1,5 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { isBeforeTwoStep, isCronPath, isPublicPath } from "./lib/public-paths";
 
 // Refreshes the Supabase session cookie on every request, keeps signed-out visitors on the login page,
 // and sends signed-in users who have not passed two-step verification to /mfa (or /mfa/setup when they
@@ -28,8 +29,8 @@ export async function proxy(request: NextRequest) {
 
   const path = request.nextUrl.pathname;
   // scheduled jobs check their own secret (CRON_SECRET) and have no signed-in user
-  if (path.startsWith("/api/cron/")) return response;
-  const isPublic = path.startsWith("/login") || path.startsWith("/auth") || path.startsWith("/reset-password");
+  if (isCronPath(path)) return response;
+  const isPublic = isPublicPath(path);
   const go = (pathname: string, next?: string) => {
     const url = request.nextUrl.clone();
     url.pathname = pathname;
@@ -39,7 +40,7 @@ export async function proxy(request: NextRequest) {
     response.cookies.getAll().forEach((c) => r.cookies.set(c));
     return r;
   };
-  const toLogin = () => (isPublic ? response : go("/login", path.startsWith("/mfa") || path === "/deactivated" ? undefined : path));
+  const toLogin = () => (isPublic ? response : go("/login", isBeforeTwoStep(path) ? undefined : path));
   if (!signedIn) return toLogin();
   if (path === "/login") {
     // only when the session is really open: a token from a closed session (signed out, or ended by an admin) must
@@ -47,7 +48,7 @@ export async function proxy(request: NextRequest) {
     const { data: fresh } = await supabase.auth.getUser();
     return fresh.user ? go("/dashboard") : response;
   }
-  if (isPublic || path.startsWith("/mfa") || path === "/deactivated") return response;
+  if (isPublic || isBeforeTwoStep(path)) return response;
   if (claims.aal === "aal2") return response;
 
   // Not aal2 (an emailed or backup code, a trusted browser, or not passed yet): the earlier, fuller check.
