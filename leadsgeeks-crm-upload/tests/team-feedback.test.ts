@@ -148,16 +148,18 @@ test("files: names are cleaned (no folders, control or direction characters); si
 
 // ---------------------------------------------------------------- report uploads
 
-test("reports: admins, the client's own team lead and its backend people upload; CS, Sales and other leads don't", () => {
+test("reports: admins, every team lead and the client's backend people upload; CS, Sales and other backend don't", () => {
   const a = { lead_id: "lead1", backend: [{ user_id: "be1" }] };
   assert.equal(canUploadReport({ id: "adm", role: "admin" }, a), true);
   assert.equal(canUploadReport({ id: "lead1", role: "lead" }, a), true);
-  assert.equal(canUploadReport({ id: "lead2", role: "lead" }, a), false);
+  // a lead who is not this client's lead (lead on no clients at all) may too
+  assert.equal(canUploadReport({ id: "lead2", role: "lead" }, a), true);
+  assert.equal(canUploadReport({ id: "lead2", role: "lead" }, { backend: [] }), true);
   assert.equal(canUploadReport({ id: "be1", role: "backend" }, a), true);
   assert.equal(canUploadReport({ id: "be2", role: "backend" }, a), false);
   assert.equal(canUploadReport({ id: "cs1", role: "cs" }, a), false);
   assert.equal(canUploadReport({ id: "s1", role: "sales" }, a), false);
-  // a backend person who is also the lead_id by mistake still needs the lead role for the lead rule
+  // being named as the client's lead doesn't count without the lead role
   assert.equal(canUploadReport({ id: "lead1", role: "cs" }, a), false);
   assert.equal(perms("lead").upload, true);
   assert.equal(perms("cs").upload, false);

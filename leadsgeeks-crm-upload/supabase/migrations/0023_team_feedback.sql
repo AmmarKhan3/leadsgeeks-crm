@@ -1,13 +1,15 @@
 -- 0023: from the team's first day of testing. Additive: the code that is live before this change keeps working
 -- with it (it uploads, views and writes notes exactly as before).
 --
--- 1) Who may upload, replace and delete a client's monthly report: admins, the client's own team lead, and the
---    backend people on the client's team (can_upload_report). Before, only admins and the backend team. The
+-- 1) Who may upload, replace and delete a client's monthly report: admins, every active team lead (leads already
+--    see and edit every client), and the backend people on the client's team (can_upload_report). Before, only
+--    admins and the backend team. The
 --    report rules on the table and on the "reports" storage bucket use it. CS and Sales stay view-only.
 -- 2) Replacing and deleting a report (report_put, report_remove). A replacement is uploaded to a NEW path, checked,
 --    and only then does the row switch to it; the old file is removed after that by the app. Each call states the
 --    file it expects to find, so two people acting on the same month at once cannot overwrite or delete each
---    other's file by surprise: the second is told the report changed. A row never points at a missing file.
+--    other's file by surprise: the second is told the report changed. The same call sent again (a retry, or a
+--    reply lost on the way back) is recognised first and changes nothing. A row never points at a missing file.
 -- 3) Files on notes and requests (note_files, the private "note-files" bucket): a file is exactly as visible as
 --    its note. Private notes' files only to their author, not even admins. Nobody writes to the table or the
 --    bucket directly: uploads go through one-time tickets the app hands out after its own checks, files are
@@ -16,20 +18,17 @@
 
 -- ---------------------------------------------------------------- 1. who may upload a report
 
+-- my_role() is empty for a deactivated person or one without two-step, so they can do none of it
 create or replace function can_upload_report(acc uuid) returns boolean
 language sql stable security definer set search_path = public, pg_temp as $$
-  select coalesce((select is_admin()), false) or exists (
-    select 1 from accounts a
-    where a.id = acc and (
-      ((select my_role()) = 'lead' and a.lead_id = (select auth.uid()))
-      or ((select my_role()) = 'backend' and exists (select 1 from account_backend b where b.account_id = a.id and b.user_id = (select auth.uid())))
-    )
-  )
+  select coalesce((select is_admin()), false)
+    or coalesce((select my_role()) = 'lead' and exists (select 1 from accounts a where a.id = acc), false)
+    or coalesce((select my_role()) = 'backend' and exists (select 1 from account_backend b where b.account_id = acc and b.user_id = (select auth.uid())), false)
 $$;
 revoke all on function can_upload_report(uuid) from public, anon;
 grant execute on function can_upload_report(uuid) to authenticated;
 
--- the same people as before, plus the client's team lead
+-- the same people as before, plus team leads
 drop policy if exists reports_insert on reports;
 create policy reports_insert on reports for insert to authenticated
   with check ((select can_upload_report(account_id)) and file_path like account_id::text || '/%');
@@ -53,10 +52,12 @@ create policy reports_bucket_update on storage.objects for update to authenticat
 -- ---------------------------------------------------------------- 2. replace and delete
 
 -- Records an uploaded report for a month. p_expect is the file the person saw for that month (null: none).
--- If the month's file is not that one any more, nothing changes and 'report_changed' is raised. Returns the
--- file the month pointed at before (to be removed by the app), or null.
+-- If the month already points at p_path, this is the same call again: nothing changes (no second Timeline line)
+-- and the answer says 'repeat'. Otherwise, if the month's file is not p_expect any more, nothing changes and
+-- 'report_changed' is raised. Answer: {"status": "saved" | "repeat", "old": the file the month pointed at
+-- before, to be removed by the app, or null}.
 create or replace function report_put(p_account uuid, p_month date, p_path text, p_name text, p_expect text default null)
-returns text
+returns jsonb
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
   r reports;
@@ -74,18 +75,21 @@ begin
   perform pg_advisory_xact_lock(hashtextextended('report:' || p_account::text || ':' || ym, 0));
   select * into r from reports where account_id = p_account and month = m for update;
   if found then
+    -- the same call again (a retry, or the first reply was lost): already done, change nothing
+    if r.file_path = p_path then return jsonb_build_object('status', 'repeat', 'old', null); end if;
     if r.file_path is distinct from p_expect then raise exception 'report_changed' using errcode = 'P0001'; end if;
-    if r.file_path = p_path then return null; end if; -- the same call sent twice
     update reports set file_path = p_path, file_name = p_name, uploaded_by = auth.uid(), uploaded_at = now() where id = r.id;
     insert into change_log (account_id, by, area, text, from_value, to_value) values (p_account, auth.uid(), 'Reports', 'Report replaced', '', ym);
     -- the old file goes only when no other row uses it
-    if exists (select 1 from reports x where x.file_path = r.file_path) then return null; end if;
-    return r.file_path;
+    if exists (select 1 from reports x where x.file_path = r.file_path) then return jsonb_build_object('status', 'saved', 'old', null); end if;
+    return jsonb_build_object('status', 'saved', 'old', r.file_path);
   end if;
   if p_expect is not null then raise exception 'report_changed' using errcode = 'P0001'; end if;
+  -- a file already recorded for another month is never taken over
+  if exists (select 1 from reports x where x.file_path = p_path) then raise exception 'Bad path' using errcode = '22023'; end if;
   insert into reports (account_id, month, file_path, file_name, uploaded_by, uploaded_at) values (p_account, m, p_path, p_name, auth.uid(), now());
   insert into change_log (account_id, by, area, text, from_value, to_value) values (p_account, auth.uid(), 'Reports', 'Report uploaded', '', ym);
-  return null;
+  return jsonb_build_object('status', 'saved', 'old', null);
 end $$;
 
 -- Deletes a month's report if it is still the file the person saw. Returns the file to remove (null when another
@@ -182,9 +186,20 @@ end $$;
 revoke all on function note_files_attach(uuid, uuid[]) from public, anon;
 grant execute on function note_files_attach(uuid, uuid[]) to authenticated;
 
+-- Whether any of these is the signed-in person's own upload, not yet on a note (definer: such rows are not
+-- readable to anyone signed in). Used by note_post below.
+create or replace function note_files_unposted(p_files uuid[]) returns boolean
+language sql stable security definer set search_path = public, pg_temp as $$
+  select exists (select 1 from note_files where id = any(p_files) and uploaded_by = auth.uid() and note_id is null)
+$$;
+revoke all on function note_files_unposted(uuid[]) from public, anon;
+grant execute on function note_files_unposted(uuid[]) to authenticated;
+
 -- Posts a note or request with its files in one go, as the signed-in person: the notes rules and the double-click
 -- guard (notes_dedupe) apply as for any note. Returns the new note's id, or null when it was a double submit
--- (then no file is attached a second time). If attaching fails, the note is not saved either.
+-- whose files are already on the first copy (nothing is attached twice). If the guard skipped the note but some of
+-- its files are not on any note (the same text again with other files), 'same_message' is raised so the person
+-- keeps their text and files. If attaching fails, the note is not saved either.
 create or replace function note_post(
   p_account uuid, p_body text, p_kind note_kind, p_assignee uuid, p_due date, p_private boolean, p_files uuid[] default '{}'
 ) returns uuid
@@ -198,7 +213,11 @@ begin
     case when p_kind = 'request' then 'open'::request_status end
   )
   returning id into nid;
-  if nid is not null then perform note_files_attach(nid, p_files); end if;
+  if nid is not null then
+    perform note_files_attach(nid, p_files);
+  elsif coalesce(cardinality(p_files), 0) > 0 and note_files_unposted(p_files) then
+    raise exception 'same_message' using errcode = 'P0001';
+  end if;
   return nid;
 end $$;
 revoke all on function note_post(uuid, text, note_kind, uuid, date, boolean, uuid[]) from public, anon;

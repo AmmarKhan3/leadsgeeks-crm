@@ -142,6 +142,7 @@ async function saveNote(accountId: string, formData: FormData): Promise<string[]
     p_due: kind === "request" ? due_on : null, p_private: is_private, p_files: files,
   });
   if (error) {
+    if (error.message.includes("same_message")) throw new Error("You posted the same message a moment ago. Change the text, or wait a few seconds and post again. Your files are still here.");
     if (error.message.includes("files_missing")) throw new Error("A file wasn't ready or was already posted. Remove it and add it again.");
     if (error.message.includes("Up to 5")) throw new Error("Up to 5 files per message.");
     if (error.code === "42501") throw new Error("You can't post on this client.");
@@ -340,7 +341,7 @@ async function reportUploader(accountId: string, month: string) {
   if (!MONTH_RE.test(month)) throw new Error("Pick the month the report covers.");
   const team = await teamFor(accountId);
   if (!team) throw new Error("Account not found.");
-  if (!canUploadReport(me, team)) throw new Error("Only admins, the client's team lead and its backend team upload reports.");
+  if (!canUploadReport(me, team)) throw new Error("Only admins, team leads and the client's backend team upload reports.");
   return { me, team };
 }
 
@@ -373,22 +374,56 @@ export async function startReportUpload(accountId: string, month: string): Promi
   }
 }
 
+/**
+ * Removes a report file only when a lookup confirms that no report row points at it. If the lookup itself fails,
+ * the file stays (the tidy-up takes an unused one later): a live report's file is never removed on a guess.
+ */
+async function removeIfUnused(path: string): Promise<void> {
+  try {
+    const admin = createAdminClient();
+    const { data, error } = await admin.from("reports").select("id").eq("file_path", path).limit(1);
+    if (error || !data || data.length) return;
+    await admin.storage.from("reports").remove([path]);
+  } catch {
+    // left for the tidy-up
+  }
+}
+
+/** The file this month's report row points at (null: no report), or undefined when the lookup failed. */
+async function monthFile(accountId: string, month: string): Promise<string | null | undefined> {
+  try {
+    const { data, error } = await createAdminClient().from("reports").select("file_path").eq("account_id", accountId).eq("month", `${month}-01`).maybeSingle();
+    if (error) return undefined;
+    return (data?.file_path as string | undefined) ?? null;
+  } catch {
+    return undefined;
+  }
+}
+
 /** The browser's upload failed or was cancelled: remove what it may have left (never a file a report row uses). */
 export async function cancelReportUpload(accountId: string, month: string, path: string): Promise<void> {
   try {
     await reportUploader(accountId, month);
     if (!newReportPath(accountId, month, path)) return;
-    const admin = createAdminClient();
-    const { data: used } = await admin.from("reports").select("id").eq("file_path", path).limit(1);
-    if (!used?.length) await admin.storage.from("reports").remove([path]);
+    await removeIfUnused(path);
   } catch {
     // nothing to undo
   }
 }
 
+/** The report list and the dashboard show the month as it now is. */
+const refreshReports = (accountId: string) => {
+  revalidatePath(`/accounts/${accountId}`);
+  revalidatePath("/dashboard");
+};
+
+const UNSURE = "The answer didn't come back, so it isn't clear whether the new file was saved. Close this window and check the list before trying again.";
+
 /**
  * The upload is in storage: check it is a PDF, then switch the month to it. `expect` is the file the person saw for
  * that month (null: none), so a report someone else uploaded or deleted meanwhile is never overwritten by surprise.
+ * The same call sent again (a retry, or a reply that got lost) succeeds without a second Timeline line, bell or
+ * channel post, and never removes the file.
  */
 export async function finishReportUpload(accountId: string, month: string, path: string, fileName: string, expect: string | null): Promise<ReportResult> {
   let me, team;
@@ -398,28 +433,61 @@ export async function finishReportUpload(accountId: string, month: string, path:
     return { ok: false, error: (e as Error).message };
   }
   if (!newReportPath(accountId, month, path)) return { ok: false, error: "The upload couldn't be found. Try again." };
+  // already done (this exact call went through before): nothing more to do, and nothing to remove
+  const before = await monthFile(accountId, month);
+  if (before === path) {
+    refreshReports(accountId);
+    return { ok: true };
+  }
+  if (before === undefined) return { ok: false, error: UNSURE };
   const admin = createAdminClient();
-  const drop = () => admin.storage.from("reports").remove([path]).then(() => undefined, () => undefined);
   // the file must start with %PDF-
-  const { data: signed } = await admin.storage.from("reports").createSignedUrl(path, 60);
-  const head = signed ? await fetch(signed.signedUrl, { headers: { Range: "bytes=0-4" }, cache: "no-store" }).then((r) => (r.ok ? r.text() : ""), () => "") : "";
+  let head: string | null = null;
+  try {
+    const { data: signed } = await admin.storage.from("reports").createSignedUrl(path, 60);
+    if (signed) {
+      const r = await fetch(signed.signedUrl, { headers: { Range: "bytes=0-4" }, cache: "no-store" });
+      if (r.ok || r.status === 206) head = await r.text();
+    }
+  } catch {
+    head = null;
+  }
+  if (head === null) {
+    await removeIfUnused(path);
+    return { ok: false, error: "The file couldn't be checked, so nothing changed. Try again." };
+  }
   if (!head.startsWith("%PDF-")) {
-    await drop(); // only the new upload: the month's current report is untouched
+    await removeIfUnused(path); // only the new upload, and only if nothing uses it: the current report is untouched
     return { ok: false, error: "That file is not a PDF. The current report, if there is one, is unchanged." };
   }
   const supabase = await createClient();
   const name = fileName.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 200) || `${month}.pdf`;
-  const { data: old, error } = await supabase.rpc("report_put", { p_account: accountId, p_month: `${month}-01`, p_path: path, p_name: name, p_expect: expect });
+  const { data, error } = await supabase.rpc("report_put", { p_account: accountId, p_month: `${month}-01`, p_path: path, p_name: name, p_expect: expect });
+  let old: string | null = null;
   if (error) {
-    await drop();
-    return { ok: false, error: error.message.includes("report_changed") ? CHANGED : "The report wasn't saved. Try again." };
+    // The database may have saved it and only the reply was lost: look before touching anything.
+    const now = await monthFile(accountId, month);
+    if (now === undefined) return { ok: false, error: UNSURE }; // the file stays; the tidy-up removes it if unused
+    if (now !== path) {
+      await removeIfUnused(path);
+      return { ok: false, error: error.message.includes("report_changed") ? CHANGED : "The report wasn't saved. Try again." };
+    }
+    // saved by this call: carry on; the month's previous file goes only if nothing uses it
+    old = before;
+  } else {
+    const answer = (data ?? {}) as { status?: string; old?: string | null };
+    if (answer.status === "repeat") {
+      // the same call twice at once: the other copy tells people
+      refreshReports(accountId);
+      return { ok: true };
+    }
+    old = answer.old ?? null;
   }
-  if (typeof old === "string" && old) await admin.storage.from("reports").remove([old]).catch(() => undefined); // a leftover file is tidied, never a row without one
+  if (old) await removeIfUnused(old);
   const replaced = !!expect;
   if (team.cs_id && team.cs_id !== me.id) await notify({ user_id: team.cs_id, type: "report", text: `${me.name} ${replaced ? "replaced" : "uploaded"} the ${monthLabel(month)} report for ${team.business}`, account_id: accountId });
   announce({ kind: replaced ? "report_replaced" : "report_uploaded", who: me.name, business: team.business, month }, accountId);
-  revalidatePath(`/accounts/${accountId}`);
-  revalidatePath("/dashboard");
+  refreshReports(accountId);
   return { ok: true };
 }
 
@@ -434,7 +502,7 @@ export async function deleteReport(accountId: string, month: string, expect: str
   const supabase = await createClient();
   const { data: path, error } = await supabase.rpc("report_remove", { p_account: accountId, p_month: `${month}-01`, p_expect: expect });
   if (error) return { ok: false, error: error.message.includes("report_changed") ? CHANGED : "The report wasn't deleted. Try again." };
-  if (typeof path === "string" && path) await createAdminClient().storage.from("reports").remove([path]).catch(() => undefined);
+  if (typeof path === "string" && path) await removeIfUnused(path);
   if (team.cs_id && team.cs_id !== me.id) await notify({ user_id: team.cs_id, type: "report", text: `${me.name} deleted the ${monthLabel(month)} report for ${team.business}`, account_id: accountId });
   announce({ kind: "report_deleted", who: me.name, business: team.business, month }, accountId);
   revalidatePath(`/accounts/${accountId}`);

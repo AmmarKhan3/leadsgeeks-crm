@@ -103,7 +103,7 @@ end $$;
 select pg_temp.uploads('admin', true);
 select pg_temp.uploads('lead', true);
 select pg_temp.uploads('backend', true);
-select pg_temp.uploads('lead2', false);
+select pg_temp.uploads('lead2', true);   -- any active team lead, not only the client's own
 select pg_temp.uploads('backend2', false);
 select pg_temp.uploads('cs', false);
 select pg_temp.uploads('cs2', false);
@@ -129,11 +129,19 @@ reset role;
 -- ---------------------------------------------------------------- 2. replace and delete; two people at once
 select pg_temp.act('lead');
 set local role authenticated;
-do $$ declare old text; ok boolean; c int; begin
+do $$ declare old text; r jsonb; ok boolean; c int; begin
   -- first upload, then a replace naming the file seen
-  perform pg_temp.check(report_put((select id from acc), '2026-10-01', (select v from f where k = 'rep1'), 'Oct.pdf', null) is null, 'first upload returns nothing to remove');
-  old := report_put((select id from acc), '2026-10-15', (select v from f where k = 'rep2'), 'Oct v2.pdf', (select v from f where k = 'rep1'));
-  perform pg_temp.check(old = (select v from f where k = 'rep1'), 'replace returns the old file to remove');
+  r := report_put((select id from acc), '2026-10-01', (select v from f where k = 'rep1'), 'Oct.pdf', null);
+  perform pg_temp.check(r->>'status' = 'saved' and r->>'old' is null, 'first upload: saved, nothing to remove');
+  -- the real repeat of a first upload: same path, the same (original) expectation of no file
+  r := report_put((select id from acc), '2026-10-01', (select v from f where k = 'rep1'), 'Oct.pdf', null);
+  perform pg_temp.check(r->>'status' = 'repeat' and r->>'old' is null, 'repeated first upload: repeat, nothing to remove');
+  r := report_put((select id from acc), '2026-10-15', (select v from f where k = 'rep2'), 'Oct v2.pdf', (select v from f where k = 'rep1'));
+  old := r->>'old';
+  perform pg_temp.check(r->>'status' = 'saved' and old = (select v from f where k = 'rep1'), 'replace returns the old file to remove');
+  -- the real repeat of a replacement (or its reply lost after the save): same path, ORIGINAL expectation
+  r := report_put((select id from acc), '2026-10-01', (select v from f where k = 'rep2'), 'Oct v2.pdf', (select v from f where k = 'rep1'));
+  perform pg_temp.check(r->>'status' = 'repeat' and r->>'old' is null, 'repeated replace: repeat, the live file is not offered for removal');
   perform pg_temp.check((select file_path from reports where account_id = (select id from acc) and month = '2026-10-01') = (select v from f where k = 'rep2'), 'row points at the new file');
   -- the second of two people (who saw the old file) is refused, for replace and for delete
   begin perform report_put((select id from acc), '2026-10-01', (select v from f where k = 'rep3'), 'late.pdf', (select v from f where k = 'rep1')); ok := true; exception when others then ok := sqlerrm <> 'report_changed'; end;
@@ -149,14 +157,17 @@ do $$ declare old text; ok boolean; c int; begin
   -- a path in another client's folder is refused
   begin perform report_put((select id from acc), '2026-08-01', '00000000-0000-4000-a000-000000000099/x.pdf', 'x.pdf', null); ok := true; exception when others then ok := false; end;
   perform pg_temp.check(not ok, 'a path in another folder is refused');
-  -- the same call sent twice changes nothing
-  perform pg_temp.check(report_put((select id from acc), '2026-10-01', (select v from f where k = 'rep2'), 'Oct v2.pdf', (select v from f where k = 'rep2')) is null, 'repeat is a no-op');
+  -- the row still points at the replacement after all the repeats and refusals
+  perform pg_temp.check((select file_path from reports where account_id = (select id from acc) and month = '2026-10-01') = (select v from f where k = 'rep2'), 'repeats changed nothing');
+  -- a file already recorded for one month cannot be recorded for another
+  begin perform report_put((select id from acc), '2026-07-01', (select v from f where k = 'rep2'), 'x.pdf', null); ok := true; exception when others then ok := false; end;
+  perform pg_temp.check(not ok, 'a file in use for another month is refused');
   -- delete: the row goes, the file is returned for removal, and the month is not uploaded any more
   old := report_remove((select id from acc), '2026-10-01', (select v from f where k = 'rep2'));
   perform pg_temp.check(old = (select v from f where k = 'rep2'), 'delete returns the file');
   perform pg_temp.check(not exists (select 1 from reports where account_id = (select id from acc) and month = '2026-10-01'), 'month not uploaded after delete');
   select count(*) into c from change_log where account_id = (select id from acc) and area = 'Reports' and to_value = '2026-10' and text in ('Report uploaded', 'Report replaced', 'Report deleted');
-  perform pg_temp.check(c = 3, 'timeline has uploaded, replaced and deleted (' || c || ')');
+  perform pg_temp.check(c = 3, 'timeline has uploaded, replaced and deleted, and no line for a repeat (' || c || ')');
   perform pg_temp.check((select bool_and(by = auth.uid()) from change_log where account_id = (select id from acc) and area = 'Reports' and to_value = '2026-10'), 'timeline says who');
   -- deleting again: refused, nothing half-done
   begin perform report_remove((select id from acc), '2026-10-01', (select v from f where k = 'rep2')); ok := true; exception when others then ok := false; end;
@@ -262,9 +273,17 @@ do $$ declare nid uuid; ok boolean; c int; begin
   perform pg_temp.check(nid is not null, 'request posted');
   select count(*) into c from note_files where note_id = nid;
   perform pg_temp.check(c = 2, 'two files attached');
-  -- a double click: the same text again within seconds returns nothing and attaches nothing
-  perform pg_temp.check(note_post((select id from acc), 'made-up request with files', 'request', (select v from ids where k = 'backend'), current_date + 3, false, array[(select v from up where k = 'r3')]) is null, 'double post returns null');
-  perform pg_temp.check((select note_id from note_files where id = (select v from up where k = 'r3')) is null, 'double post attached nothing');
+  -- a true double click (the same text and the same files, already on the first copy): quietly nothing
+  perform pg_temp.check(note_post((select id from acc), 'made-up request with files', 'request', (select v from ids where k = 'backend'), current_date + 3, false, array[(select v from up where k = 'r1'), (select v from up where k = 'r2')]) is null, 'double click returns null without an error');
+  -- the same text again within seconds with OTHER files: refused, so the files are not silently dropped
+  begin perform note_post((select id from acc), 'made-up request with files', 'request', (select v from ids where k = 'backend'), current_date + 3, false, array[(select v from up where k = 'r3')]); ok := true; exception when others then ok := sqlerrm <> 'same_message'; end;
+  perform pg_temp.check(not ok, 'same text with other files is refused with same_message');
+  -- also when one of the files is already on the first copy and another is not
+  begin perform note_post((select id from acc), 'made-up request with files', 'request', (select v from ids where k = 'backend'), current_date + 3, false, array[(select v from up where k = 'r1'), (select v from up where k = 'r3')]); ok := true; exception when others then ok := sqlerrm <> 'same_message'; end;
+  perform pg_temp.check(not ok, 'same text with one new file is refused with same_message');
+  perform pg_temp.check((select note_id from note_files where id = (select v from up where k = 'r3')) is null, 'the new file is still waiting, not attached');
+  -- the same text with no files: quietly nothing, as before
+  perform pg_temp.check(note_post((select id from acc), 'made-up request with files', 'request', (select v from ids where k = 'backend'), current_date + 3, false, array[]::uuid[]) is null, 'same text without files returns null');
   select count(*) into c from notes where body = 'made-up request with files';
   perform pg_temp.check(c = 1, 'one request');
   -- the same file cannot be posted twice

@@ -4,20 +4,21 @@ import { useEffect } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "./icons";
 
-export function Modal({ title, onClose, children, footer, wide }: { title: string; onClose: () => void; children: React.ReactNode; footer?: React.ReactNode; wide?: boolean }) {
+/** `locked`: the window can't be closed for now (something is being saved and its answer is awaited). */
+export function Modal({ title, onClose, children, footer, wide, locked }: { title: string; onClose: () => void; children: React.ReactNode; footer?: React.ReactNode; wide?: boolean; locked?: boolean }) {
   useEffect(() => {
-    const h = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const h = (e: KeyboardEvent) => e.key === "Escape" && !locked && onClose();
     document.addEventListener("keydown", h);
     return () => document.removeEventListener("keydown", h);
-  }, [onClose]);
+  }, [onClose, locked]);
   if (typeof document === "undefined") return null;
   return createPortal(
     <div className="modal-root">
-      <div className="modal-backdrop" onClick={onClose} />
+      <div className="modal-backdrop" onClick={locked ? undefined : onClose} />
       <div className={`modal ${wide ? "wide" : ""}`} role="dialog" aria-modal="true">
         <div className="modal-h">
           <h3>{title}</h3>
-          <button type="button" className="iconbtn" onClick={onClose} aria-label="Close">
+          <button type="button" className="iconbtn" onClick={onClose} aria-label="Close" disabled={locked}>
             <Icon n="x" />
           </button>
         </div>

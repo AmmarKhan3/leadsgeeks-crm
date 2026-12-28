@@ -140,8 +140,11 @@ function ReportUploadModal({ accountId, csName, months, initialMonth, onFile, fi
   const [sure, setSure] = useState(false);
   const [err, setErr] = useState("");
   const cancelled = useRef(false);
+  // once the server is checking and saving the file, the answer is awaited: cancelling then could not undo it
+  const [committing, setCommitting] = useState(false);
   const current = onFile.find((r) => r.month === month) ?? null;
   const close = () => {
+    if (committing) return;
     cancelled.current = true;
     onClose();
   };
@@ -166,8 +169,15 @@ function ReportUploadModal({ accountId, csName, months, initialMonth, onFile, fi
         if (!cancelled.current) setErr(`The upload didn't finish${current ? `, so ${current.name} is still the report for ${monthLabel(month)}` : ""}. Check your connection and try again.`);
         return;
       }
-      setStep("Checking the file…");
-      const r = await finishReportUpload(accountId, month, t.path, file.name, current?.path ?? null);
+      setStep("Checking and saving the file…");
+      setCommitting(true);
+      let r;
+      try {
+        r = await finishReportUpload(accountId, month, t.path, file.name, current?.path ?? null);
+      } catch {
+        // the server may have saved it: don't claim either way
+        return setErr("The answer didn't come back, so it isn't clear whether the new file was saved. Close this window and check the list before trying again.");
+      }
       if (!r.ok) return setErr(r.error);
       onClose();
     } catch {
@@ -175,11 +185,12 @@ function ReportUploadModal({ accountId, csName, months, initialMonth, onFile, fi
     } finally {
       setBusy(false);
       setStep("");
+      setCommitting(false);
     }
   };
   const replacing = !!current;
   return (
-    <Modal title={fixed ? `Replace the ${monthLabel(month)} report` : "Upload monthly report"} onClose={close}>
+    <Modal title={fixed ? `Replace the ${monthLabel(month)} report` : "Upload monthly report"} onClose={close} locked={committing}>
       <form onSubmit={submit} className="stack" style={{ gap: 14 }} aria-busy={busy}>
         {err ? <div className="banner bad" role="alert"><Icon n="alert" /><div className="small">{err}</div></div> : null}
         {fixed ? null : (
@@ -217,7 +228,7 @@ function ReportUploadModal({ accountId, csName, months, initialMonth, onFile, fi
         </div>
         <div className="modal-f" style={{ margin: "6px -20px -20px", borderTop: "1px solid var(--line)" }}>
           <span role="status" aria-live="polite" className="small muted" style={{ marginRight: "auto" }}>{step}</span>
-          <button type="button" className="btn" onClick={close}>Cancel</button>
+          <button type="button" className="btn" onClick={close} disabled={committing} title={committing ? "Saving: wait for the answer" : undefined}>Cancel</button>
           <button type="submit" className="btn primary" disabled={busy || (replacing && !sure)}>
             <Icon n={replacing ? "refresh" : "upload"} /> {busy ? "Working…" : replacing ? "Replace report" : "Upload"}
           </button>
