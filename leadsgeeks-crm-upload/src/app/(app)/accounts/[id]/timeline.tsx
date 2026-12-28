@@ -1,6 +1,7 @@
 "use client";
 import { useState, useTransition } from "react";
 import { Person, Pill } from "@/components/ui";
+import { Icon } from "@/components/icons";
 import type { Role } from "@/lib/constants";
 import { groupByDay, type Cursor, type TimelineItem } from "@/lib/timeline-core";
 import { loadTimeline } from "./timeline-actions";
@@ -42,6 +43,7 @@ export function Timeline({ accountId, filter, initial, people }: { accountId: st
                 <span className="tl-who"><Person name={i.by?.name ?? "CRM"} role={(i.by?.role ?? null) as Role | null} size="sm" /></span>
                 <span className="tl-what">
                   <Pill tone={TONE[i.label] ?? "muted"} plain>{i.label}</Pill> <b>{i.text}</b>{" "}
+                  {i.files ? <span className="tl-files" title={`${i.files} file${i.files === 1 ? "" : "s"} attached`}><Icon n="paperclip" size={13} /><span className="sr-only">with </span>{i.files}<span className="sr-only"> file{i.files === 1 ? "" : "s"}</span></span> : null}{" "}
                   {i.from || i.to ? (
                     <span className="sub">
                       {i.from ? <><s className="muted">{i.from}</s> → </> : null}

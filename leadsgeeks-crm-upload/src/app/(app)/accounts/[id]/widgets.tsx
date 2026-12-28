@@ -1,11 +1,11 @@
 "use client";
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import { BACKEND_SPECIALTIES, BILLING_METHODS } from "@/lib/constants";
 import { monthLabel, thisMonth, lastMonth, fmtDate } from "@/lib/format";
 import type { Profile } from "@/lib/supabase/server";
 import { Icon } from "@/components/icons";
 import { Modal, ModalForm } from "@/components/modal";
-import { reportUrl, saveTeam, saveBilling, markPaid, addUpsell, startReportUpload, finishReportUpload } from "./actions";
+import { reportUrl, saveTeam, saveBilling, markPaid, addUpsell, startReportUpload, finishReportUpload, cancelReportUpload, deleteReport } from "./actions";
 import { createClient } from "@/lib/supabase/client";
 
 /** Reassign owners: the prototype's modal, saving through saveTeam. */
@@ -116,63 +116,174 @@ export function ReportLink({ path, name }: { path: string; name: string }) {
   );
 }
 
-export function UploadReportButton({ accountId, csName, missingMonth }: { accountId: string; csName?: string | null; missingMonth?: string | null }) {
-  const [open, setOpen] = useState(false);
-  const [busy, start] = useTransition();
-  const [file, setFile] = useState("");
+export type ReportOnFile = { month: string; path: string; name: string };
+
+/**
+ * Upload a report for a month, or replace one. The file goes to a new place first; the month switches to it only
+ * after the server has checked it is a PDF, so cancelling, a failed upload or a wrong file leaves the old report as
+ * it was. A month that already has a report says so, by file name, and asks to confirm before replacing it.
+ */
+function ReportUploadModal({ accountId, csName, months, initialMonth, onFile, fixed, onClose }: {
+  accountId: string;
+  csName?: string | null;
+  months: string[];
+  initialMonth: string;
+  onFile: ReportOnFile[];
+  /** replacing one row: the month cannot be changed */
+  fixed?: boolean;
+  onClose: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [step, setStep] = useState("");
+  const [month, setMonth] = useState(initialMonth);
+  const [file, setFile] = useState<File | null>(null);
+  const [sure, setSure] = useState(false);
   const [err, setErr] = useState("");
+  const cancelled = useRef(false);
+  const current = onFile.find((r) => r.month === month) ?? null;
+  const close = () => {
+    cancelled.current = true;
+    onClose();
+  };
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (busy) return;
+    setErr("");
+    if (!file) return setErr("Choose a PDF.");
+    if (file.type && file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) return setErr("Upload a PDF.");
+    if (file.size > 25 * 1024 * 1024) return setErr("PDFs can be up to 25 MB.");
+    if (current && !sure) return setErr(`Tick the box to confirm you want to replace ${current.name}.`);
+    cancelled.current = false;
+    setBusy(true);
+    try {
+      setStep("Starting…");
+      const t = await startReportUpload(accountId, month);
+      if (!t.ok) return setErr(t.error);
+      setStep("Uploading…");
+      const { error } = await createClient().storage.from("reports").uploadToSignedUrl(t.path, t.token, file, { contentType: "application/pdf" });
+      if (error || cancelled.current) {
+        await cancelReportUpload(accountId, month, t.path);
+        if (!cancelled.current) setErr(`The upload didn't finish${current ? `, so ${current.name} is still the report for ${monthLabel(month)}` : ""}. Check your connection and try again.`);
+        return;
+      }
+      setStep("Checking the file…");
+      const r = await finishReportUpload(accountId, month, t.path, file.name, current?.path ?? null);
+      if (!r.ok) return setErr(r.error);
+      onClose();
+    } catch {
+      setErr(`Something went wrong${current ? `; ${current.name} is still the report for ${monthLabel(month)}` : ""}. Try again.`);
+    } finally {
+      setBusy(false);
+      setStep("");
+    }
+  };
+  const replacing = !!current;
+  return (
+    <Modal title={fixed ? `Replace the ${monthLabel(month)} report` : "Upload monthly report"} onClose={close}>
+      <form onSubmit={submit} className="stack" style={{ gap: 14 }} aria-busy={busy}>
+        {err ? <div className="banner bad" role="alert"><Icon n="alert" /><div className="small">{err}</div></div> : null}
+        {fixed ? null : (
+          <div className="field">
+            <label htmlFor="m-month">Report covers</label>
+            <select id="m-month" name="month" value={month} disabled={busy} onChange={(e) => { setMonth(e.target.value); setSure(false); }}>
+              {months.map((m) => (
+                <option key={m} value={m}>{monthLabel(m)}{onFile.some((r) => r.month === m) ? " (has a report)" : ""}</option>
+              ))}
+            </select>
+          </div>
+        )}
+        {current ? (
+          <div className="banner warn" id="m-replace-note">
+            <Icon n="alert" />
+            <div className="small">
+              <b>{monthLabel(month)} already has a report: <span className="mono">{current.name}</span>.</b> Uploading replaces it. The old file is removed once the new one is checked; if anything goes wrong, the old one stays.
+              <label className="check-line">
+                <input type="checkbox" checked={sure} onChange={(e) => setSure(e.target.checked)} disabled={busy} /> Replace <span className="mono">{current.name}</span>
+              </label>
+            </div>
+          </div>
+        ) : null}
+        <div className="field">
+          <label htmlFor="m-file">{replacing ? "New file" : "File"}</label>
+          <label className="dropzone" htmlFor="m-file">
+            <Icon n="file" />
+            <div>{file ? <b>{file.name}</b> : <><b>Choose a PDF</b> or drop it here</>}</div>
+            <input type="file" id="m-file" name="file" accept="application/pdf,.pdf" required disabled={busy} onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+          </label>
+        </div>
+        <div className="banner info">
+          <Icon n="info" />
+          <div className="small">{csName ? `${csName} (CS owner) will be notified in-app and on Slack.` : "The CS owner will be notified in-app and on Slack."}</div>
+        </div>
+        <div className="modal-f" style={{ margin: "6px -20px -20px", borderTop: "1px solid var(--line)" }}>
+          <span role="status" aria-live="polite" className="small muted" style={{ marginRight: "auto" }}>{step}</span>
+          <button type="button" className="btn" onClick={close}>Cancel</button>
+          <button type="submit" className="btn primary" disabled={busy || (replacing && !sure)}>
+            <Icon n={replacing ? "refresh" : "upload"} /> {busy ? "Working…" : replacing ? "Replace report" : "Upload"}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+const lastMonths = (n = 6) => {
   const months: string[] = [];
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < n; i++) {
     const d = new Date();
     d.setDate(1);
     d.setMonth(d.getMonth() - 1 - i);
     months.push(d.toISOString().slice(0, 7));
   }
+  return months;
+};
+
+export function UploadReportButton({ accountId, csName, missingMonth, onFile }: { accountId: string; csName?: string | null; missingMonth?: string | null; onFile: ReportOnFile[] }) {
+  const [open, setOpen] = useState(false);
+  const months = lastMonths();
   return (
     <>
       <button type="button" className="btn primary sm" onClick={() => setOpen(true)}>
         <Icon n="upload" /> Upload report
       </button>
-      {open ? (
-        <ModalForm title="Upload monthly report" onClose={() => setOpen(false)} submitLabel={<><Icon n="upload" /> Upload</>} busy={busy} action={(fd) => start(async () => {
-          setErr("");
-          try {
-            const month = String(fd.get("month") ?? "");
-            const f = fd.get("file");
-            if (!(f instanceof File) || !f.size) throw new Error("Choose a PDF");
-            if (f.type !== "application/pdf" && !f.name.toLowerCase().endsWith(".pdf")) throw new Error("Upload a PDF");
-            if (f.size > 25 * 1024 * 1024) throw new Error("PDFs up to 25 MB");
-            const { path, token } = await startReportUpload(accountId, month);
-            const { error } = await createClient().storage.from("reports").uploadToSignedUrl(path, token, f, { contentType: "application/pdf", upsert: true });
-            if (error) throw new Error(error.message);
-            await finishReportUpload(accountId, month, f.name);
-            setOpen(false);
-          } catch (e) {
-            setErr((e as Error).message);
+      {open ? <ReportUploadModal accountId={accountId} csName={csName} months={months} initialMonth={missingMonth ?? months[0]} onFile={onFile} onClose={() => setOpen(false)} /> : null}
+    </>
+  );
+}
+
+/** Replace and Delete on one report row (for the people who may upload for this client). */
+export function ReportRowActions({ accountId, csName, report }: { accountId: string; csName?: string | null; report: ReportOnFile }) {
+  const [mode, setMode] = useState<"" | "replace" | "delete">("");
+  const [busy, start] = useTransition();
+  const [err, setErr] = useState("");
+  const label = monthLabel(report.month);
+  return (
+    <>
+      <button type="button" className="btn sm ghost" onClick={() => setMode("replace")} aria-label={`Replace the ${label} report`}><Icon n="refresh" /> Replace</button>
+      <button type="button" className="btn sm ghost danger" onClick={() => { setErr(""); setMode("delete"); }} aria-label={`Delete the ${label} report`}><Icon n="trash" /> Delete</button>
+      {mode === "replace" ? <ReportUploadModal accountId={accountId} csName={csName} months={[report.month]} initialMonth={report.month} onFile={[report]} fixed onClose={() => setMode("")} /> : null}
+      {mode === "delete" ? (
+        <Modal
+          title={`Delete the ${label} report?`}
+          onClose={() => !busy && setMode("")}
+          footer={
+            <>
+              <button type="button" className="btn" onClick={() => setMode("")} disabled={busy} autoFocus>Cancel</button>
+              <button type="button" className="btn primary danger-fill" disabled={busy} onClick={() => start(async () => {
+                setErr("");
+                const r = await deleteReport(accountId, report.month, report.path);
+                if (!r.ok) return setErr(r.error);
+                setMode("");
+              })}><Icon n="trash" /> {busy ? "Deleting…" : "Delete report"}</button>
+            </>
           }
-        })}>
-          {err ? <div className="banner bad"><Icon n="alert" /><div className="small">{err}</div></div> : null}
-          <div className="field">
-            <label htmlFor="m-month">Report covers</label>
-            <select id="m-month" name="month" defaultValue={missingMonth ?? months[0]}>
-              {months.map((m) => (
-                <option key={m} value={m}>{monthLabel(m)}</option>
-              ))}
-            </select>
+        >
+          <div className="stack" style={{ gap: 12 }}>
+            {err ? <div className="banner bad" role="alert"><Icon n="alert" /><div className="small">{err}</div></div> : null}
+            <p style={{ margin: 0 }}>This deletes <b className="mono">{report.name}</b>, the report for <b>{label}</b>. It can&apos;t be undone.</p>
+            <p className="small muted" style={{ margin: 0 }}>{label} will count as not uploaded again on this client, the dashboard and reminders. {csName ? `${csName} (CS owner)` : "The CS owner"} will be told.</p>
           </div>
-          <div className="field">
-            <label>File</label>
-            <label className="dropzone" htmlFor="m-file">
-              <Icon n="file" />
-              <div>{file ? <b>{file}</b> : <><b>Choose a PDF</b> or drop it here</>}</div>
-              <input type="file" id="m-file" name="file" accept="application/pdf" required onChange={(e) => setFile(e.target.files?.[0]?.name ?? "")} />
-            </label>
-          </div>
-          <div className="banner info">
-            <Icon n="info" />
-            <div className="small">{csName ? `${csName} (CS owner) will be notified in-app and on Slack.` : "The CS owner will be notified in-app and on Slack."}</div>
-          </div>
-        </ModalForm>
+        </Modal>
       ) : null}
     </>
   );

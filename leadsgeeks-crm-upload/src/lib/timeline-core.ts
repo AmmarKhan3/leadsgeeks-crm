@@ -29,6 +29,7 @@ export const AREA_GROUP: Record<string, Exclude<TimelineFilter, "all">> = {
   Access: "access",
   Logins: "access",
   Login: "access",
+  Notes: "notes",
 };
 export const areasFor = (f: TimelineFilter) => (f === "all" ? null : Object.keys(AREA_GROUP).filter((a) => AREA_GROUP[a] === f));
 
@@ -42,11 +43,13 @@ export type TimelineItem = {
   from: string;
   to: string;
   by: Person;
+  /** files on a note or request (a paperclip and the count) */
+  files?: number;
 };
 
 export type ChangeRow = { id: number | string; at: string; area: string; text: string; from_value: string; to_value: string; by_p: Person };
 export type ReportRow = { id: string; month: string; file_name: string; uploaded_at: string; uploader: Person };
-export type NoteRow = { id: string; kind: string; body: string; status: string; is_private: boolean; created_at: string; done_at: string | null; author_p: Person; assignee_p: Person };
+export type NoteRow = { id: string; kind: string; body: string; status: string; is_private: boolean; created_at: string; done_at: string | null; author_p: Person; assignee_p: Person; files?: { count: number }[] | number };
 export type RevealRow = { id: number | string; at: string; action: string; item_key: string | null; login_id: string | null; user_p: Person };
 export type RequestRow = { id: string; status: string; requested_at: string; decided_at: string | null; ended_at: string | null; ended_reason: string | null; requester: Person; decider: Person };
 export type ApprovalRow = { approval: string; approval_decided_at: string | null; decider: Person } | null;
@@ -83,11 +86,13 @@ export function buildTimeline(s: Sources): TimelineItem[] {
   }
   for (const n of s.notes ?? []) {
     if (n.is_private) continue; // never, for anyone
+    const files = typeof n.files === "number" ? n.files : n.files?.[0]?.count ?? 0;
+    const f = files ? { files } : {};
     if (n.kind === "request") {
-      out.push({ key: `n${n.id}`, at: n.created_at, group: "notes", label: "Notes", text: `Request sent${n.assignee_p ? ` to ${n.assignee_p.name}` : ""}`, from: "", to: clip(n.body), by: n.author_p });
+      out.push({ key: `n${n.id}`, at: n.created_at, group: "notes", label: "Notes", text: `Request sent${n.assignee_p ? ` to ${n.assignee_p.name}` : ""}`, from: "", to: clip(n.body), by: n.author_p, ...f });
       if (n.status === "done" && n.done_at) out.push({ key: `d${n.id}`, at: n.done_at, group: "notes", label: "Notes", text: "Request marked done", from: "", to: clip(n.body, 80), by: n.assignee_p });
     } else {
-      out.push({ key: `n${n.id}`, at: n.created_at, group: "notes", label: "Notes", text: "Note added", from: "", to: clip(n.body), by: n.author_p });
+      out.push({ key: `n${n.id}`, at: n.created_at, group: "notes", label: "Notes", text: "Note added", from: "", to: clip(n.body), by: n.author_p, ...f });
     }
   }
   for (const v of s.reveals ?? []) {

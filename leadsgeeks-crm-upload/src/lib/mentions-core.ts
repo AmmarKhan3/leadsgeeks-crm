@@ -162,12 +162,39 @@ export function tagParts(body: string, people: TagPerson[]): { text: string; per
   return out;
 }
 
-export type NoteNotice = { user_id: string; type: "request" | "mention"; text: string; account_id: string };
+export type NoteNotice = { user_id: string; type: "request" | "mention" | "team_request"; text: string; account_id: string };
 
 /**
- * Who hears about a new note or request, and what each is told: the request's assignee and every person tagged
- * (active, can open the client), each once. Assigned and tagged in the same request is one notification that says
- * both. Never the author; private notes notify nobody. The note's own text is never included.
+ * The client's team lead also hears about a request assigned to one of its backend people: one rule for the box
+ * ("Will notify …") and the server. Returns the lead's id, or null when there is nothing extra to send: not a
+ * request, a private note, no assignee or not a backend person, no lead (or deactivated, or cannot open the
+ * client), or the lead wrote it, is the assignee, or is already tagged in it.
+ */
+export function leadToTell(i: {
+  kind: "note" | "request";
+  isPrivate: boolean;
+  meId: string;
+  /** the request's assignee, as a TagPerson (role, active, canSee) */
+  assignee: TagPerson | null | undefined;
+  /** the client's team lead (accounts.lead_id), as a TagPerson */
+  lead: TagPerson | null | undefined;
+  /** ids the note's tags will notify (tagRecipients) */
+  tagged: string[];
+}): string | null {
+  const { assignee: a, lead: l } = i;
+  if (i.kind !== "request" || i.isPrivate || !a || !l) return null;
+  if (a.role !== "backend" || !a.active || !a.canSee) return null;
+  if (!l.active || !l.canSee || l.id === i.meId || l.id === a.id || i.tagged.includes(l.id)) return null;
+  return l.id;
+}
+
+const withFiles = (n: number | undefined) => (n ? ` (with ${n} file${n === 1 ? "" : "s"})` : "");
+
+/**
+ * Who hears about a new note or request, and what each is told: the request's assignee, the client's team lead
+ * when the assignee is a backend person (leadToTell), and every person tagged (active, can open the client), each
+ * once. Assigned and tagged in the same request is one notification that says both. Never the author; private
+ * notes notify nobody. The note's own text and its files' names are never included; the number of files may be.
  */
 export function planNoteNotices(i: {
   me: { id: string; name: string };
@@ -179,16 +206,23 @@ export function planNoteNotices(i: {
   assignee: string | null;
   due: string | null;
   tags: Tag[];
+  /** from leadToTell, with the assignee's name for the sentence */
+  lead?: { id: string; assigneeName: string } | null;
+  /** how many files the note carries */
+  files?: number;
 }): NoteNotice[] {
   if (i.isPrivate) return [];
   const tagged = tagRecipients(i.tags).filter((id) => id !== i.me.id);
   const to = i.kind === "request" && i.assignee && i.assignee !== i.me.id ? i.assignee : null;
   const where = i.kind === "request" ? "a request" : "a note";
+  const due = i.due ? ` (due ${i.due})` : "";
   const out: NoteNotice[] = [];
   if (to) {
     const alsoTagged = tagged.includes(to);
-    out.push({ user_id: to, type: "request", account_id: i.accountId, text: `${i.me.name} assigned you a request on ${i.business}${i.due ? ` (due ${i.due})` : ""}${alsoTagged ? " and mentioned you in it" : ""}` });
+    out.push({ user_id: to, type: "request", account_id: i.accountId, text: `${i.me.name} assigned you a request on ${i.business}${due}${alsoTagged ? " and mentioned you in it" : ""}${withFiles(i.files)}` });
   }
-  for (const id of tagged) if (id !== to) out.push({ user_id: id, type: "mention", account_id: i.accountId, text: `${i.me.name} mentioned you in ${where} on ${i.business}` });
+  const lead = i.kind === "request" && i.lead && i.lead.id !== i.me.id && i.lead.id !== to && !tagged.includes(i.lead.id) ? i.lead : null;
+  if (lead) out.push({ user_id: lead.id, type: "team_request", account_id: i.accountId, text: `${i.me.name} sent ${lead.assigneeName} a request on ${i.business}${due}${withFiles(i.files)}` });
+  for (const id of tagged) if (id !== to) out.push({ user_id: id, type: "mention", account_id: i.accountId, text: `${i.me.name} mentioned you in ${where} on ${i.business}${withFiles(i.files)}` });
   return out;
 }

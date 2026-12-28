@@ -6,10 +6,10 @@ import { readTags, tagRecipients } from "./mentions-core.ts";
 export type NotifyGroup = "tags" | "assignments" | "approvals" | "reports";
 
 export const NOTIFY_GROUPS: { key: NotifyGroup; label: string; hint: string }[] = [
-  { key: "tags", label: "Tags and requests", hint: "You're @mentioned in a note, a request is assigned to you, or a request you made is done" },
+  { key: "tags", label: "Tags and requests", hint: "You're @mentioned in a note, a request is assigned to you or to a backend person on your client, or a request you made is done" },
   { key: "assignments", label: "Account assignments", hint: "You're made CS owner, team lead, backend or sales rep on an account, or an account is created by you or for you" },
   { key: "approvals", label: "Approvals", hint: "Accounts waiting for approval (admins), or your account was approved or rejected" },
-  { key: "reports", label: "Reports and payments", hint: "A monthly report is uploaded, and your daily reminders" },
+  { key: "reports", label: "Reports and payments", hint: "A monthly report is uploaded, replaced or deleted, and your daily reminders" },
 ];
 
 /** Notification type -> settings group. Types without a group (security) stay in the in-app inbox only. */
@@ -17,6 +17,7 @@ const GROUP_OF: Record<string, NotifyGroup> = {
   mention: "tags",
   request: "tags",
   request_done: "tags",
+  team_request: "tags",
   assigned: "assignments",
   created: "assignments",
   approval: "approvals",
@@ -70,6 +71,7 @@ const EMOJI: Record<string, string> = {
   mention: ":speech_balloon:",
   request: ":memo:",
   request_done: ":white_check_mark:",
+  team_request: ":memo:",
   assigned: ":busts_in_silhouette:",
   created: ":new:",
   approval: ":hourglass_flowing_sand:",

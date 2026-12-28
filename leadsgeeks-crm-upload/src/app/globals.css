@@ -566,15 +566,16 @@
     margin: 0;
     padding: 0;
   }
-  .tl-item {
+  /* only the Timeline's list: the notes list uses .tl-item too, with its own layout (prototype.css) */
+  .tl-list > .tl-item {
     display: grid;
-    grid-template-columns: 72px minmax(140px, 200px) 1fr;
+    grid-template-columns: 72px minmax(140px, 200px) minmax(0, 1fr);
     gap: 10px;
     align-items: start;
     padding: 8px 0;
     border-top: 1px solid var(--line);
   }
-  .tl-item:first-child {
+  .tl-list > .tl-item:first-child {
     border-top: 0;
   }
   .tl-time {
@@ -587,8 +588,8 @@
     overflow-wrap: anywhere;
   }
   @media (max-width: 720px) {
-    .tl-item {
-      grid-template-columns: 64px 1fr;
+    .tl-list > .tl-item {
+      grid-template-columns: 64px minmax(0, 1fr);
     }
     .tl-what {
       grid-column: 1 / -1;
@@ -614,3 +615,61 @@
 .bc-bad { color: var(--bad); }
 @media (max-width: 720px) { .bc-grid { grid-template-columns: minmax(0, 1fr); } }
 @media (prefers-reduced-motion: reduce) { .bc-review { animation: none; } }
+
+/* ---------------------------------------------------------------- reports: replace and delete (0023) */
+/* the file input covers its drop zone, invisible: it can be reached with the keyboard and takes dropped files */
+.dropzone { position: relative; }
+.dropzone input[type="file"] { display: block; position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.dropzone:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; border-color: var(--accent); }
+.check-line { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-weight: 600; cursor: pointer; }
+.check-line input { width: 16px; height: 16px; flex: none; }
+.btn.primary.danger-fill { background: var(--bad); border-color: var(--bad); color: #fff; }
+.btn.primary.danger-fill:hover { filter: brightness(0.92); }
+.rep-actions { display: inline-flex; gap: 2px; flex-wrap: wrap; justify-content: flex-end; }
+@media (max-width: 720px) { .rep-actions { flex-direction: column; align-items: flex-end; } }
+.tl-files { display: inline-flex; align-items: center; gap: 2px; color: var(--fg-2); font-size: 12px; font-weight: 600; }
+
+/* ---------------------------------------------------------------- files on notes and requests (0023) */
+.att-tray { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.att-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.att-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.att-item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto minmax(64px, auto) auto; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); animation: att-in 0.16s var(--ease-out, ease-out); }
+.att-item svg { color: var(--fg-3); }
+.att-item.error { border-color: var(--bad); background: var(--bad-soft); }
+.att-item.error > svg { color: var(--bad); }
+.att-err { grid-column: 1 / -1; color: var(--bad); }
+.att-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.att-progress { display: block; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.att-progress > span { display: block; height: 100%; background: var(--accent); transition: width 0.15s linear; }
+.att-ok { color: var(--ok); display: inline-flex; align-items: center; gap: 3px; }
+.iconbtn.sm { width: 28px; height: 28px; }
+.iconbtn.sm svg { width: 14px; height: 14px; }
+.textwrap.drop-on textarea { border-color: var(--accent); background: var(--accent-soft); }
+.drop-hint { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 6px; pointer-events: none; color: var(--accent-deep); font-weight: 600; }
+.drop-hint svg { width: 16px; height: 16px; }
+.note-files { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 4px; }
+.nf-thumbs, .nf-chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.nf-thumb { position: relative; }
+.nf-thumb > button:first-child { display: block; padding: 0; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: var(--surface-2); cursor: zoom-in; }
+.nf-thumb img { display: block; width: 112px; height: 84px; object-fit: cover; }
+.nf-chip { position: relative; display: inline-flex; max-width: 100%; }
+.nf-open { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; padding: 5px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); color: var(--fg); cursor: pointer; font: inherit; font-size: 13px; }
+.nf-open:hover { border-color: var(--accent); }
+.nf-open .att-name { max-width: 240px; }
+.nf-chip .nf-open { padding-right: 30px; }
+.nf-x { position: absolute; top: 50%; right: 4px; transform: translateY(-50%); width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 50%; background: transparent; color: var(--fg-3); cursor: pointer; }
+.nf-x:hover, .nf-x:focus-visible { background: var(--bad-soft); color: var(--bad); }
+.nf-thumb .nf-x { top: 4px; right: 4px; transform: none; background: rgba(255, 255, 255, 0.92); box-shadow: 0 0 0 1px var(--line); }
+.nf-big { display: flex; justify-content: center; }
+.nf-big img { max-width: 100%; max-height: 70vh; border-radius: var(--radius); }
+.req.collapsed { flex-wrap: wrap; }
+.req-files { flex-basis: 100%; padding-left: 24px; }
+.req-files .note-files { margin: 0; }
+@keyframes att-in { from { opacity: 0; transform: translateY(-2px); } to { opacity: 1; transform: none; } }
+@media (max-width: 720px) {
+  .att-item { grid-template-columns: auto minmax(0, 1fr) auto auto; }
+  .att-item .att-progress, .att-item > .faint:not(.nowrap), .att-item .att-ok { grid-column: 2 / 4; grid-row: 2; }
+  .nf-open .att-name { max-width: 160px; }
+  .req-files { padding-left: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .att-item { animation: none; } .att-progress > span { transition: none; } }

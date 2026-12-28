@@ -1,13 +1,15 @@
 "use server";
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 import { createClient, getProfile } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { CHECK_ORDER, CHECK_STATUS, chatbotState, chatbotStore, checkLabel, isChatbotState, itemLabel, type ChatbotState, type CheckStatus } from "@/lib/constants";
-import { canSeeAccount, planNoteNotices, readTags, type TagPerson } from "@/lib/mentions-core";
-import { fmtDate } from "@/lib/format";
+import { canSeeAccount, leadToTell, planNoteNotices, readTags, tagRecipients, type TagPerson } from "@/lib/mentions-core";
+import { fmtDate, monthLabel } from "@/lib/format";
 import { notify, requireMember, assignmentNotes } from "@/lib/session";
 import { cleanUrl } from "@/lib/urls";
 import { announce } from "@/lib/channel";
+import { canUploadReport } from "@/lib/perms";
 
 const nameOf = async (id: string | null | undefined) => (id ? ((await createAdminClient().from("profiles").select("name").eq("id", id).maybeSingle()).data?.name as string | undefined) ?? null : null);
 
@@ -113,12 +115,14 @@ export async function postNote(accountId: string, _prev: NoteResult | null, form
   }
 }
 
-/** Private notes (a plain form). */
+/** A plain form post (no result shown). */
 export async function addNote(accountId: string, formData: FormData) {
   await saveNote(accountId, formData);
 }
 
-/** Saves a note or request and notifies the assignee and the people tagged in it. Returns the names notified. */
+const FILE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** Saves a note or request (with its files) and notifies the assignee, the people tagged and, for a request to a backend person, the client's team lead. Returns the names notified. */
 async function saveNote(accountId: string, formData: FormData): Promise<string[]> {
   const supabase = await createClient();
   const me = await requireMember();
@@ -129,17 +133,28 @@ async function saveNote(accountId: string, formData: FormData): Promise<string[]
   const assignee = String(formData.get("assignee") ?? "") || null;
   const due_on = String(formData.get("due_on") ?? "") || null;
   const is_private = formData.get("is_private") === "1";
-  const { data: saved, error } = await supabase.from("notes").insert({
-    account_id: accountId, author: me.id, body, kind, is_private,
-    assignee: kind === "request" ? assignee : null, due_on: kind === "request" ? due_on : null, status: kind === "request" ? "open" : null,
-  }).select("id");
-  if (error) throw new Error(error.message);
+  const files = [...new Set(formData.getAll("file_id").map(String))];
+  if (files.length > 5) throw new Error("Up to 5 files per message.");
+  if (files.some((f) => !FILE_ID.test(f))) throw new Error("A file wasn't ready. Remove it and add it again.");
+  // the note and its files in one go: if a file can't be attached, the note isn't saved either (and stays in the box)
+  const { data: saved, error } = await supabase.rpc("note_post", {
+    p_account: accountId, p_body: body, p_kind: kind, p_assignee: kind === "request" ? assignee : null,
+    p_due: kind === "request" ? due_on : null, p_private: is_private, p_files: files,
+  });
+  if (error) {
+    if (error.message.includes("files_missing")) throw new Error("A file wasn't ready or was already posted. Remove it and add it again.");
+    if (error.message.includes("Up to 5")) throw new Error("Up to 5 files per message.");
+    if (error.code === "42501") throw new Error("You can't post on this client.");
+    throw new Error("The note could not be saved. Try again.");
+  }
   revalidatePath(`/accounts/${accountId}`);
   // The database skips an identical note from the same person on this account within 10 seconds (a double
-  // click or a slow connection resending). Then the first copy stands and nobody is notified twice.
-  if (!saved?.length || is_private) return [];
-  // Who hears about it: the request's assignee, and anyone @tagged who can open the client (mentions-core decides,
-  // with the same matching the browser used). The note's text itself is not sent.
+  // click or a slow connection resending). Then the first copy stands, its files are not attached twice, and
+  // nobody is notified twice.
+  if (!saved || is_private) return [];
+  // Who hears about it: the request's assignee, the client's team lead when the assignee is a backend person, and
+  // anyone @tagged who can open the client (mentions-core decides, with the same matching the browser used). The
+  // note's text and its files' names are not sent.
   const admin = createAdminClient();
   const [{ data: acc }, { data: people }] = await Promise.all([
     admin.from("accounts").select("business, cs_id, lead_id, sales_id, backend:account_backend(user_id)").eq("id", accountId).maybeSingle(),
@@ -150,13 +165,15 @@ async function saveNote(accountId: string, formData: FormData): Promise<string[]
   const list: TagPerson[] = ((people ?? []) as { id: string; name: string; username: string | null; role: string; active: boolean }[]).map((p) => ({ ...p, canSee: canSeeAccount(p, team) }));
   const byId = new Map(list.map((p) => [p.id, p]));
   const a = assignee ? byId.get(assignee) : undefined;
+  const tags = readTags(body, list, me.id);
+  const leadId = leadToTell({ kind, isPrivate: is_private, meId: me.id, assignee: a, lead: team.lead_id ? byId.get(team.lead_id) : null, tagged: tagRecipients(tags) });
   const notices = planNoteNotices({
     me, accountId, business: team.business, kind, isPrivate: is_private,
     assignee: a && a.active && a.canSee ? a.id : null, due: due_on ? fmtDate(due_on) : null,
-    tags: readTags(body, list, me.id),
+    tags, lead: leadId && a ? { id: leadId, assigneeName: a.name } : null, files: files.length,
   });
   await notify(notices);
-  // the shared channel hears who asked whom, never the text; private notes and requests are never posted
+  // the shared channel hears who asked whom, never the text or the files; private notes and requests are never posted
   if (kind === "request") announce({ kind: "request_sent", who: me.name, business: team.business, to: a?.name ?? null }, accountId);
   return notices.map((n) => byId.get(n.user_id)?.name ?? "someone");
 }
@@ -307,45 +324,122 @@ export async function addUpsell(accountId: string, formData: FormData) {
 }
 
 // Report PDFs go straight from the browser to storage (no size limit from the app server): the server checks
-// permission and hands out a one-time upload ticket, the browser uploads, then the server checks the file
-// really is a PDF and records it.
+// permission and hands out a one-time upload ticket for a NEW path, the browser uploads, then the server checks the
+// file really is a PDF and the database switches the month to it (report_put). The month's old file is removed
+// only after that, so a failed, refused or cancelled replacement leaves the old report working.
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+// a path this code hands out: <client>/<YYYY-MM>-<random>.pdf (older uploads used <client>/<YYYY-MM>.pdf)
+const newReportPath = (accountId: string, month: string, path: string) => new RegExp(`^${accountId}/${month}-${UUID}\\.pdf$`).test(path);
+
+export type ReportResult = { ok: true } | { ok: false; error: string };
+const CHANGED = "Someone else changed this month's report a moment ago. Close this, check the list, and try again if you still need to.";
 
 async function reportUploader(accountId: string, month: string) {
   const me = await requireMember();
-  if (!["admin", "backend"].includes(me.role)) throw new Error("Only admins and the account's backend team upload reports");
-  if (!MONTH_RE.test(month)) throw new Error("Pick the month the report covers");
+  if (!MONTH_RE.test(month)) throw new Error("Pick the month the report covers.");
   const team = await teamFor(accountId);
-  if (!team) throw new Error("Account not found");
-  if (me.role !== "admin" && !team.backend.some((b) => b.user_id === me.id)) throw new Error("Only the account's backend team uploads reports");
-  return { me, team, path: `${accountId}/${month}.pdf` };
+  if (!team) throw new Error("Account not found.");
+  if (!canUploadReport(me, team)) throw new Error("Only admins, the client's team lead and its backend team upload reports.");
+  return { me, team };
 }
 
-export async function startReportUpload(accountId: string, month: string): Promise<{ path: string; token: string }> {
-  const { path } = await reportUploader(accountId, month);
-  const { data, error } = await createAdminClient().storage.from("reports").createSignedUploadUrl(path, { upsert: true });
-  if (error || !data) throw new Error(error?.message ?? "Could not start the upload");
-  return { path: data.path, token: data.token };
+/** Removes report files this code uploaded that no row uses, a day after they were left (a closed tab mid-upload). */
+async function tidyReportFolder(accountId: string) {
+  try {
+    const admin = createAdminClient();
+    const { data: files } = await admin.storage.from("reports").list(accountId, { limit: 200 });
+    const old = (files ?? []).filter((f) => new RegExp(`^\\d{4}-\\d{2}-${UUID}\\.pdf$`).test(f.name) && f.created_at && Date.now() - Date.parse(f.created_at) > 86400000).map((f) => `${accountId}/${f.name}`);
+    if (!old.length) return;
+    const { data: used } = await admin.from("reports").select("file_path").in("file_path", old);
+    const keep = new Set((used ?? []).map((r) => r.file_path as string));
+    const drop = old.filter((p) => !keep.has(p));
+    if (drop.length) await admin.storage.from("reports").remove(drop);
+  } catch {
+    // tidying never gets in the way
+  }
 }
 
-export async function finishReportUpload(accountId: string, month: string, fileName: string) {
-  const { me, team, path } = await reportUploader(accountId, month);
+export async function startReportUpload(accountId: string, month: string): Promise<{ ok: true; path: string; token: string } | { ok: false; error: string }> {
+  try {
+    await reportUploader(accountId, month);
+    const path = `${accountId}/${month}-${crypto.randomUUID()}.pdf`;
+    const { data, error } = await createAdminClient().storage.from("reports").createSignedUploadUrl(path);
+    if (error || !data) return { ok: false, error: "The upload couldn't start. Try again." };
+    after(() => tidyReportFolder(accountId));
+    return { ok: true, path: data.path, token: data.token };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+}
+
+/** The browser's upload failed or was cancelled: remove what it may have left (never a file a report row uses). */
+export async function cancelReportUpload(accountId: string, month: string, path: string): Promise<void> {
+  try {
+    await reportUploader(accountId, month);
+    if (!newReportPath(accountId, month, path)) return;
+    const admin = createAdminClient();
+    const { data: used } = await admin.from("reports").select("id").eq("file_path", path).limit(1);
+    if (!used?.length) await admin.storage.from("reports").remove([path]);
+  } catch {
+    // nothing to undo
+  }
+}
+
+/**
+ * The upload is in storage: check it is a PDF, then switch the month to it. `expect` is the file the person saw for
+ * that month (null: none), so a report someone else uploaded or deleted meanwhile is never overwritten by surprise.
+ */
+export async function finishReportUpload(accountId: string, month: string, path: string, fileName: string, expect: string | null): Promise<ReportResult> {
+  let me, team;
+  try {
+    ({ me, team } = await reportUploader(accountId, month));
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+  if (!newReportPath(accountId, month, path)) return { ok: false, error: "The upload couldn't be found. Try again." };
   const admin = createAdminClient();
+  const drop = () => admin.storage.from("reports").remove([path]).then(() => undefined, () => undefined);
   // the file must start with %PDF-
   const { data: signed } = await admin.storage.from("reports").createSignedUrl(path, 60);
   const head = signed ? await fetch(signed.signedUrl, { headers: { Range: "bytes=0-4" }, cache: "no-store" }).then((r) => (r.ok ? r.text() : ""), () => "") : "";
   if (!head.startsWith("%PDF-")) {
-    await admin.storage.from("reports").remove([path]);
-    throw new Error("That file is not a PDF");
+    await drop(); // only the new upload: the month's current report is untouched
+    return { ok: false, error: "That file is not a PDF. The current report, if there is one, is unchanged." };
   }
   const supabase = await createClient();
-  const name = fileName.replace(/[\u0000-\u001f]/g, "").slice(0, 200) || `${month}.pdf`;
-  const { error } = await supabase.from("reports").upsert({ account_id: accountId, month: month + "-01", file_path: path, file_name: name, uploaded_by: me.id, uploaded_at: new Date().toISOString() });
-  if (error) throw new Error(error.message);
-  await logChange(accountId, "Reports", `Report uploaded`, "", month);
-  if (team.cs_id && team.cs_id !== me.id) await notify({ user_id: team.cs_id, type: "report", text: `${me.name} uploaded the ${month} report for ${team.business}`, account_id: accountId });
-  announce({ kind: "report_uploaded", who: me.name, business: team.business, month }, accountId);
+  const name = fileName.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 200) || `${month}.pdf`;
+  const { data: old, error } = await supabase.rpc("report_put", { p_account: accountId, p_month: `${month}-01`, p_path: path, p_name: name, p_expect: expect });
+  if (error) {
+    await drop();
+    return { ok: false, error: error.message.includes("report_changed") ? CHANGED : "The report wasn't saved. Try again." };
+  }
+  if (typeof old === "string" && old) await admin.storage.from("reports").remove([old]).catch(() => undefined); // a leftover file is tidied, never a row without one
+  const replaced = !!expect;
+  if (team.cs_id && team.cs_id !== me.id) await notify({ user_id: team.cs_id, type: "report", text: `${me.name} ${replaced ? "replaced" : "uploaded"} the ${monthLabel(month)} report for ${team.business}`, account_id: accountId });
+  announce({ kind: replaced ? "report_replaced" : "report_uploaded", who: me.name, business: team.business, month }, accountId);
   revalidatePath(`/accounts/${accountId}`);
+  revalidatePath("/dashboard");
+  return { ok: true };
+}
+
+/** Deletes a month's report (the row first, then the file). `expect` is the file the person saw. */
+export async function deleteReport(accountId: string, month: string, expect: string): Promise<ReportResult> {
+  let me, team;
+  try {
+    ({ me, team } = await reportUploader(accountId, month));
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+  const supabase = await createClient();
+  const { data: path, error } = await supabase.rpc("report_remove", { p_account: accountId, p_month: `${month}-01`, p_expect: expect });
+  if (error) return { ok: false, error: error.message.includes("report_changed") ? CHANGED : "The report wasn't deleted. Try again." };
+  if (typeof path === "string" && path) await createAdminClient().storage.from("reports").remove([path]).catch(() => undefined);
+  if (team.cs_id && team.cs_id !== me.id) await notify({ user_id: team.cs_id, type: "report", text: `${me.name} deleted the ${monthLabel(month)} report for ${team.business}`, account_id: accountId });
+  announce({ kind: "report_deleted", who: me.name, business: team.business, month }, accountId);
+  revalidatePath(`/accounts/${accountId}`);
+  revalidatePath("/dashboard");
+  return { ok: true };
 }
 
 export async function reportUrl(path: string) {

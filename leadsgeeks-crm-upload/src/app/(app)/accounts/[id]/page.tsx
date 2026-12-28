@@ -7,7 +7,7 @@ import { isHttpUrl } from "@/lib/urls";
 import { countryName, regionName } from "@/lib/address";
 import { notFound } from "next/navigation";
 import { getProfile, createClient } from "@/lib/supabase/server";
-import { perms } from "@/lib/perms";
+import { canUploadReport, perms } from "@/lib/perms";
 import { timelinePage } from "@/lib/timeline";
 import { TIMELINE_FILTERS, isTimelineFilter, type TimelineFilter } from "@/lib/timeline-core";
 import { Timeline } from "./timeline";
@@ -24,12 +24,14 @@ import { Icon } from "@/components/icons";
 import { Money } from "@/components/money";
 import { PageTitle } from "@/components/page-title";
 import { Checklist } from "./checklist";
-import { ReassignButton, ReportLink, UploadReportButton, EditBillingButton, LogPaymentButton, AddUpsellButton, Confirm } from "./widgets";
-import { addNote, decideApproval, resubmit, setRequestDone, setStatus, togglePin } from "./actions";
+import { ReassignButton, ReportLink, ReportRowActions, UploadReportButton, EditBillingButton, LogPaymentButton, AddUpsellButton, Confirm } from "./widgets";
+import { decideApproval, resubmit, setRequestDone, setStatus, togglePin } from "./actions";
 import { STATUSES } from "@/lib/constants";
 import { canSeeAccount, type TagPerson } from "@/lib/mentions-core";
 import { Tagged, asTagPeople } from "@/components/tagged";
-import { NoteComposer } from "./note-composer";
+import { NoteComposer, PrivateComposer } from "./note-composer";
+import { NoteFiles } from "./attachments";
+import { isPreviewable } from "@/lib/file-check";
 
 type Tab = "overview" | "checklist" | "logins" | "reports" | "billing" | "notes" | "timeline";
 type SP = { tab?: Tab | "changes"; edit?: string; f?: string; view?: string; area?: string; add?: string; tl?: string };
@@ -198,8 +200,8 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
   }
 
   async function ReportsTab({ a }: { a: Account }) {
-    const { data: reports } = await supabase.from("reports").select("id, month, file_path, file_name, uploaded_at, uploader:profiles(name)").eq("account_id", a.id).order("month", { ascending: false });
-    return <Reports a={a} reports={reports ?? []} missing={missingReport} canUpload={p.upload && (me.role === "admin" || a.backend.some((b) => b.user_id === me.id))} live={live} />;
+    const { data: reports } = await supabase.from("reports").select("id, month, file_path, file_name, uploaded_at, uploader:profiles(name, role)").eq("account_id", a.id).order("month", { ascending: false });
+    return <Reports a={a} reports={reports ?? []} missing={missingReport} canUpload={canUploadReport(me, a)} live={live} />;
   }
 
   async function NotesTab({ a }: { a: Account }) {
@@ -301,6 +303,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
 
   function Reports({ a, reports, missing, canUpload, live }: { a: Account; reports: { id: string; month: string; file_path: string; file_name: string; uploaded_at: string; uploader: unknown }[]; missing: boolean; canUpload: boolean; live: boolean }) {
     const seo = a.backend.find((b) => b.specialty === "SEO") ?? a.backend[0];
+    const onFile = reports.map((r) => ({ month: r.month.slice(0, 7), path: r.file_path, name: r.file_name }));
     return (
       <>
         {missing ? (
@@ -315,7 +318,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
             <h3>Monthly reports</h3>
             <span className="muted small">{reports.length} on file · due on the {ordinal(a.report_due_day)} of each month, covering the month before</span>
             <div className="spacer" />
-            {canUpload && live ? <UploadReportButton accountId={a.id} csName={a.cs?.name} missingMonth={missing ? lm : null} /> : canUpload ? <span className="muted small">Reports start after admin approval</span> : null}
+            {canUpload && live ? <UploadReportButton accountId={a.id} csName={a.cs?.name} missingMonth={missing ? lm : null} onFile={onFile} /> : canUpload ? <span className="muted small">Reports start after admin approval</span> : null}
           </div>
           {reports.length ? (
             <div className="tablewrap">
@@ -326,16 +329,21 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
                     <tr key={r.id}>
                       <td><b>{monthLabel(r.month)}</b></td>
                       <td><span className="row" style={{ gap: 6 }}><Icon n="file" size={16} style={{ color: "var(--accent-deep)" }} /><span className="mono">{r.file_name}</span></span></td>
-                      <td><Person name={(r.uploader as { name: string } | null)?.name} role="backend" size="sm" /></td>
+                      <td><Person name={(r.uploader as { name: string; role: Role } | null)?.name} role={(r.uploader as { name: string; role: Role } | null)?.role ?? null} size="sm" /></td>
                       <td className="nowrap">{fmtDate(r.uploaded_at)}</td>
-                      <td className="r nowrap"><ReportLink path={r.file_path} name={r.file_name} /></td>
+                      <td className="r nowrap">
+                        <span className="rep-actions">
+                          <ReportLink path={r.file_path} name={r.file_name} />
+                          {canUpload && live ? <ReportRowActions accountId={a.id} csName={a.cs?.name} report={{ month: r.month.slice(0, 7), path: r.file_path, name: r.file_name }} /> : null}
+                        </span>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
           ) : (
-            <Empty icon="file" title="No reports yet" text={canUpload ? "Upload the first monthly progress report as a PDF." : "The backend owner uploads a PDF each month. It will appear here."} />
+            <Empty icon="file" title="No reports yet" text={canUpload ? "Upload the first monthly progress report as a PDF." : "The backend team or the team lead uploads a PDF each month. It will appear here."} />
           )}
         </div>
       </>
@@ -455,9 +463,25 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
   }
 
   async function Notes({ a, me, canAdd, filter, view, team }: { a: Account; me: { id: string; name: string; role: Role }; canAdd: boolean; filter: string; view: string; team: { id: string; name: string; username?: string | null; role: Role; active: boolean }[] }) {
-    const { data: notes } = await supabase.from("notes").select("*, author_p:profiles!notes_author_fkey(name, role), assignee_p:profiles!notes_assignee_fkey(name, role)").eq("account_id", a.id).order("created_at", { ascending: false });
-    type N = NonNullable<typeof notes>[number] & { author_p: { name: string; role: Role } | null; assignee_p: { name: string; role: Role } | null };
+    // files come through the same read rule as their note (note_files_read), so a private note's files only reach its author
+    const { data: notes } = await supabase.from("notes").select("*, author_p:profiles!notes_author_fkey(name, role), assignee_p:profiles!notes_assignee_fkey(name, role), files:note_files(id, name, size, mime, path, created_at)").eq("account_id", a.id).order("created_at", { ascending: false });
+    type F = { id: string; name: string; size: number; mime: string; path: string; created_at: string };
+    type N = NonNullable<typeof notes>[number] & { author_p: { name: string; role: Role } | null; assignee_p: { name: string; role: Role } | null; files: F[] | null };
     const all = (notes ?? []) as N[];
+    // image previews: short-lived links made with the viewer's own access (storage checks the note's read rule again)
+    const pics = all.flatMap((n) => ((n.files ?? []) as F[]).filter((f) => isPreviewable(f.mime)).map((f) => f.path));
+    const previews = new Map<string, string>();
+    if (pics.length) {
+      const { data: signed } = await supabase.storage.from("note-files").createSignedUrls(pics, 600);
+      for (const x of signed ?? []) if (x.path && x.signedUrl && !x.error) previews.set(x.path, x.signedUrl);
+    }
+    const filesOf = (n: N) => {
+      const fs = [...(n.files ?? [])].sort((x, y) => x.created_at.localeCompare(y.created_at)).map((f) => ({ id: f.id, name: f.name, size: f.size, mime: f.mime, preview: previews.get(f.path) ?? null }));
+      if (!fs.length) return null;
+      const author = n.author === me.id;
+      const admin = me.role === "admin" && !n.is_private;
+      return <NoteFiles accountId={a.id} files={fs} canRemove={author || admin} adminRemove={!author && admin} />;
+    };
     const mine = all.filter((n) => n.is_private);
     const shared = all.filter((n) => !n.is_private);
     const open = shared.filter((n) => n.kind === "request" && n.status === "open").sort((x, y) => (x.due_on ?? "9").localeCompare(y.due_on ?? "9"));
@@ -485,6 +509,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
             <span className="txt"><b>{r.author_p?.name.split(" ")[0]} → {r.assignee_p?.name.split(" ")[0] ?? "anyone"}</b> · <Tagged text={r.body} people={tagPeople} /></span>
             <span className="faint small nowrap">done {fmtDate(r.done_at)}</span>
             {canAdd ? <form action={setRequestDone.bind(null, a.id, r.id, false)}><SubmitButton className="btn sm ghost" title="Reopen">Reopen</SubmitButton></form> : null}
+            {r.files?.length ? <div className="req-files">{filesOf(r)}</div> : null}
           </div>
         );
       return (
@@ -497,6 +522,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
             {due ? <span className={`due ${due.cls}`}>{due.label}</span> : null}
           </div>
           <div className="txt"><Tagged text={r.body} people={tagPeople} /></div>
+          {filesOf(r)}
           <div className="foot">
             {canAdd ? <form action={setRequestDone.bind(null, a.id, r.id, true)}><SubmitButton className={`btn sm ${r.assignee === me.id ? "primary" : ""}`}><Icon n="check" /> Mark done</SubmitButton></form> : null}
             <span className="faint small">{r.assignee === me.id ? "Assigned to you" : `Waiting on ${r.assignee_p?.name.split(" ")[0] ?? "anyone"}`}</span>
@@ -514,7 +540,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
             <time>{fmtDate(n.created_at)}</time>
             {n.kind === "request" ? <span className="faint small">· request</span> : canAdd ? <form action={togglePin.bind(null, a.id, n.id, !n.pinned)}><SubmitButton className={`link small pinlink ${n.pinned ? "on" : ""}`} title={n.pinned ? "Unpin" : "Pin to the top"}><Icon n="pin" /> {n.pinned ? "Unpin" : "Pin"}</SubmitButton></form> : null}
           </div>
-          {n.kind === "request" ? reqCard(n) : <p style={{ whiteSpace: "pre-wrap" }}><Tagged text={n.body} people={tagPeople} /></p>}
+          {n.kind === "request" ? reqCard(n) : <><p style={{ whiteSpace: "pre-wrap" }}><Tagged text={n.body} people={tagPeople} /></p>{filesOf(n)}</>}
         </div>
       </div>
     );
@@ -533,15 +559,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
         <div className="card">
           {viewSwitch}
           {canAdd ? (
-            <form action={addNote.bind(null, a.id)} className="composer2">
-              <Avatar name={me.name} role={me.role} />
-              <div className="body">
-                <input type="hidden" name="kind" value="note" />
-                <input type="hidden" name="is_private" value="1" />
-                <div className="textwrap"><textarea name="body" required placeholder="A note just for you: reminders, impressions, things to bring up next call…" /></div>
-                <div className="row"><SubmitButton className="btn primary sm" pendingLabel="Saving…"><Icon n="lock" /> Save private note</SubmitButton><span className="faint small">Only you can see this.</span></div>
-              </div>
-            </form>
+            <PrivateComposer accountId={a.id} me={me} />
           ) : null}
           <div className="card-b" style={{ paddingTop: 4, paddingBottom: 4 }}>
             <div className="timeline">{mine.length ? mine.sort((x, y) => Number(y.pinned) - Number(x.pinned)).map((n) => (
@@ -550,6 +568,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
                 <div>
                   <div className="head"><b>You</b><time>{fmtDate(n.created_at)}</time>{n.pinned ? <Pill tone="accent" plain>Pinned</Pill> : null}<form action={togglePin.bind(null, a.id, n.id, !n.pinned)}><SubmitButton className={`link small pinlink ${n.pinned ? "on" : ""}`}><Icon n="pin" /> {n.pinned ? "Unpin" : "Pin"}</SubmitButton></form></div>
                   <p style={{ whiteSpace: "pre-wrap" }}>{n.body}</p>
+                  {filesOf(n)}
                 </div>
               </div>
             )) : <p className="muted" style={{ padding: "12px 0" }}>No private notes yet.</p>}</div>
@@ -562,7 +581,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
       <div className="card">
         {viewSwitch}
         {canAdd ? (
-          <NoteComposer accountId={a.id} me={me} people={tagPeople} assignable={people.map((u) => ({ id: u.id, label: `${u.name} · ${roleOf(u.id)}` }))} />
+          <NoteComposer accountId={a.id} me={me} people={tagPeople} leadId={a.lead_id} assignable={people.map((u) => ({ id: u.id, label: `${u.name} · ${roleOf(u.id)}` }))} />
         ) : null}
         <div className="filt">
           {([["all", "All"], ["open", "Open requests"], ["mine", "My requests"], ["notes", "Notes"]] as const).map(([k, l]) => (

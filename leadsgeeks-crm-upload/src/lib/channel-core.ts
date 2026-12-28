@@ -7,7 +7,7 @@ export const CHANNEL_KINDS = [
   { key: "account_approved", label: "Account approved" },
   { key: "account_rejected", label: "Account rejected" },
   { key: "team_changed", label: "Backend team assigned or changed" },
-  { key: "report_uploaded", label: "Report uploaded" },
+  { key: "report_uploaded", label: "Report uploaded, replaced or deleted" },
   { key: "status_changed", label: "Client status changed" },
   { key: "request_sent", label: "Request sent" },
   { key: "request_done", label: "Request marked done" },
@@ -37,7 +37,7 @@ export type ChannelEvent =
   | { kind: "account_created"; who: string; business: string; pending: boolean }
   | { kind: "account_approved" | "account_rejected"; who: string; business: string }
   | { kind: "team_changed"; who: string; business: string; backend: string[] }
-  | { kind: "report_uploaded"; who: string; business: string; month: string }
+  | { kind: "report_uploaded" | "report_replaced" | "report_deleted"; who: string; business: string; month: string }
   | { kind: "status_changed"; who: string; business: string; from: string; to: string }
   | { kind: "request_sent"; who: string; business: string; to: string | null }
   | { kind: "request_done"; who: string; business: string; author: string | null }
@@ -54,7 +54,8 @@ const month = (ym: string) => {
 };
 
 /** The kind a switch controls for this event. */
-export const kindOf = (e: ChannelEvent): ChannelKind => (e.kind === "summary" ? e.source : e.kind);
+// replacing and deleting a report are under the report switch
+export const kindOf = (e: ChannelEvent): ChannelKind => (e.kind === "summary" ? e.source : e.kind === "report_replaced" || e.kind === "report_deleted" ? "report_uploaded" : e.kind);
 
 /** The one line for an event, or null when it must not be posted at all. */
 export function channelLine(e: ChannelEvent): string | null {
@@ -69,6 +70,10 @@ export function channelLine(e: ChannelEvent): string | null {
       return `:busts_in_silhouette: ${esc(e.who)} ${e.backend.length ? `set the backend team on ${b(e.business)}: ${e.backend.map(esc).join(", ")}` : `removed the backend team from ${b(e.business)}`}`;
     case "report_uploaded":
       return `:bar_chart: ${esc(e.who)} uploaded the ${month(e.month)} report for ${b(e.business)}`;
+    case "report_replaced":
+      return `:bar_chart: ${esc(e.who)} replaced the ${month(e.month)} report for ${b(e.business)}`;
+    case "report_deleted":
+      return `:wastebasket: ${esc(e.who)} deleted the ${month(e.month)} report for ${b(e.business)}`;
     case "status_changed":
       if (BILLING_STATUSES.has(e.from) || BILLING_STATUSES.has(e.to) || e.from === e.to) return null;
       return `:arrows_counterclockwise: ${b(e.business)} is now ${esc(e.to)} (was ${esc(e.from)}), by ${esc(e.who)}`;
@@ -102,7 +107,7 @@ export function channelMessage(line: string, appUrl: string, href: string) {
 /** Where the button goes for an event about a client. */
 export function channelHref(e: ChannelEvent, accountId?: string | null) {
   if (!accountId) return e.kind === "summary" ? "/accounts" : "/dashboard";
-  if (e.kind === "report_uploaded") return `/accounts/${accountId}?tab=reports`;
+  if (e.kind === "report_uploaded" || e.kind === "report_replaced" || e.kind === "report_deleted") return `/accounts/${accountId}?tab=reports`;
   if (e.kind === "request_sent" || e.kind === "request_done") return `/accounts/${accountId}?tab=notes`;
   if (e.kind === "password_request") return "/logins?tab=requests";
   if (e.kind === "password_decision") return `/accounts/${accountId}?tab=logins`;
