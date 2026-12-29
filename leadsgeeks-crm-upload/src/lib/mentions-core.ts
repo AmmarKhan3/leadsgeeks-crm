@@ -226,3 +226,53 @@ export function planNoteNotices(i: {
   for (const id of tagged) if (id !== to) out.push({ user_id: id, type: "mention", account_id: i.accountId, text: `${i.me.name} mentioned you in ${where} on ${i.business}${withFiles(i.files)}` });
   return out;
 }
+
+/**
+ * Editing a team note: who was already told about it, so nobody hears twice. The request's assignee, the client's
+ * team lead when the assignee is a backend person (the request rule), the author, and everyone tagged in any earlier
+ * text of the note (the posted text and every version since, so a tag taken out and put back later tells nobody).
+ * The same rule for the edit box ("Will notify …") and the server.
+ */
+export function toldBefore(i: {
+  authorId: string;
+  kind: "note" | "request";
+  /** the request's assignee and the client's team lead, as TagPersons (role matters for the lead rule) */
+  assignee: TagPerson | null | undefined;
+  lead: TagPerson | null | undefined;
+  /** every earlier text of the note, oldest first, including the text being replaced */
+  earlier: string[];
+  people: TagPerson[];
+}): Set<string> {
+  const out = new Set<string>([i.authorId]);
+  if (i.kind === "request" && i.assignee) {
+    out.add(i.assignee.id);
+    if (i.lead && i.assignee.role === "backend") out.add(i.lead.id);
+  }
+  for (const text of i.earlier) for (const id of tagRecipients(readTags(text, i.people, i.authorId))) out.add(id);
+  return out;
+}
+
+/** The people an edit tells: those its text now tags (active, can open the client) who were not told before. */
+export function newlyTagged(tags: Tag[], told: Set<string>): string[] {
+  return tagRecipients(tags).filter((id) => !told.has(id));
+}
+
+/**
+ * What an edit sends: a mention to each newly tagged person, never the text. Private notes notify nobody, and
+ * nothing goes to the shared channel for an edit.
+ */
+export function planEditNotices(i: {
+  me: { id: string; name: string };
+  accountId: string;
+  business: string;
+  kind: "note" | "request";
+  isPrivate: boolean;
+  tags: Tag[];
+  told: Set<string>;
+}): NoteNotice[] {
+  if (i.isPrivate) return [];
+  const where = i.kind === "request" ? "a request" : "a note";
+  return newlyTagged(i.tags, i.told)
+    .filter((id) => id !== i.me.id)
+    .map((id) => ({ user_id: id, type: "mention" as const, account_id: i.accountId, text: `${i.me.name} mentioned you in ${where} on ${i.business} (edited)` }));
+}

@@ -825,3 +825,24 @@ details > summary { border-radius: var(--radius); }
   .cb-switch { flex-basis: 100%; }
   .cb-switch button { flex: 1; min-height: 44px; font-size: 13px; }
 }
+
+/* Editing a posted note: Edit sits beside Pin; the box opens in place of the text */
+.note-acts { display: inline-flex; align-items: center; gap: 12px; margin-left: auto; }
+.note-acts .pinlink, .note-acts form { margin-left: 0; }
+.editlink[disabled] { opacity: .45; cursor: default; }
+.edited { color: var(--fg-3); white-space: nowrap; }
+button.edited { font-weight: 400; }
+button.edited:hover { color: var(--accent-deep); }
+.note-edit { display: flex; flex-direction: column; gap: 8px; margin: 6px 0 4px; animation: edit-in .16s ease-out; }
+.note-edit textarea { width: 100%; min-height: 72px; font: inherit; }
+.note-edit .row, .edit-ask { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.edit-ask { padding: 8px 10px; border-radius: 8px; background: var(--surface-2, #f6f6f4); }
+.edit-ask span { margin-right: auto; }
+.edit-blocked { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 6px; padding: 8px 10px; border-radius: 8px; background: var(--surface-2, #f6f6f4); color: var(--fg-2); }
+.edit-said { display: inline-flex; align-items: center; gap: 4px; margin-top: 2px; }
+.req .req-edit { display: contents; }
+.req .req-edit > .edit-blocked, .req .req-edit > .edit-said { flex-basis: 100%; }
+.versions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; max-height: 60vh; overflow: auto; }
+.versions li { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere; }
+@keyframes edit-in { from { opacity: 0; transform: translateY(-2px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .note-edit { animation: none; } }

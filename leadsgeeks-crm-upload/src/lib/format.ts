@@ -36,3 +36,10 @@ export const lastMonth = () => {
 export const usd = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
 
 export const daysUntil = (iso: string) => Math.round((new Date(iso + "T00:00:00").getTime() - new Date(new Date().toDateString()).getTime()) / 86400000);
+
+/** A date and time in US Eastern, as the Timeline shows them: "Dec 28, 2026, 3:04 PM ET". */
+export function fmtEastern(d: string | Date | null | undefined) {
+  if (!d) return "";
+  const dt = typeof d === "string" ? new Date(d) : d;
+  return `${dt.toLocaleString("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })} ET`;
+}

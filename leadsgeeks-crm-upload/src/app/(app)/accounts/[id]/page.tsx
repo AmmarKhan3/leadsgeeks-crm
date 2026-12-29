@@ -28,6 +28,7 @@ import { ReassignButton, ReportLink, ReportRowActions, UploadReportButton, EditB
 import { decideApproval, resubmit, setRequestDone, setStatus, togglePin } from "./actions";
 import { STATUSES } from "@/lib/constants";
 import { canSeeAccount, type TagPerson } from "@/lib/mentions-core";
+import { EditLink, EditableText, EditedMark } from "./note-edit";
 import { Tagged, asTagPeople } from "@/components/tagged";
 import { NoteComposer, PrivateComposer } from "./note-composer";
 import { NoteFiles } from "./attachments";
@@ -482,6 +483,22 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
       const admin = me.role === "admin" && !n.is_private;
       return <NoteFiles accountId={a.id} files={fs} canRemove={author || admin} adminRemove={!author && admin} />;
     };
+    // Edit: only on your own notes (and never for Sales, who cannot post). The earlier texts of your own notes
+    // say who was already told about each, so the edit box names only people an edit would newly tell.
+    const editable = (n: N) => canAdd && n.author === me.id;
+    const ownIds = all.filter(editable).filter((n) => n.edited_at).map((n) => n.id);
+    const { data: versions } = ownIds.length ? await supabase.from("note_versions").select("note_id, body").in("note_id", ownIds).order("replaced_at").order("id") : { data: [] };
+    const earlierOf = (n: N) => [...(versions ?? []).filter((v) => v.note_id === n.id).map((v) => v.body as string), n.body];
+    const editLink = (n: N) => (editable(n) ? <EditLink noteId={n.id} /> : null);
+    const edited = (n: N) => (n.edited_at ? <EditedMark noteId={n.id} editedAt={n.edited_at} isPrivate={n.is_private} canOpen={n.author === me.id || (me.role === "admin" && !n.is_private)} /> : null);
+    const text = (n: N, shown: React.ReactNode) =>
+      editable(n) ? (
+        <EditableText accountId={a.id} noteId={n.id} body={n.body} kind={n.kind === "request" ? "request" : "note"} isPrivate={n.is_private} done={n.kind === "request" && n.status === "done"} people={tagPeople} meId={me.id} assignee={n.assignee} leadId={a.lead_id} earlier={earlierOf(n)}>
+          {shown}
+        </EditableText>
+      ) : (
+        shown
+      );
     const mine = all.filter((n) => n.is_private);
     const shared = all.filter((n) => !n.is_private);
     const open = shared.filter((n) => n.kind === "request" && n.status === "open").sort((x, y) => (x.due_on ?? "9").localeCompare(y.due_on ?? "9"));
@@ -508,7 +525,10 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
             <Icon n="check" />
             <span className="txt"><b>{r.author_p?.name.split(" ")[0]} → {r.assignee_p?.name.split(" ")[0] ?? "anyone"}</b> · <Tagged text={r.body} people={tagPeople} /></span>
             <span className="faint small nowrap">done {fmtDate(r.done_at)}</span>
+            {edited(r)}
+            {editLink(r)}
             {canAdd ? <form action={setRequestDone.bind(null, a.id, r.id, false)}><SubmitButton className="btn sm ghost" title="Reopen">Reopen</SubmitButton></form> : null}
+            {editable(r) ? <div className="req-edit">{text(r, null)}</div> : null}
             {r.files?.length ? <div className="req-files">{filesOf(r)}</div> : null}
           </div>
         );
@@ -520,8 +540,10 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
             <span className="who"><Avatar name={r.assignee_p?.name ?? "?"} role={r.assignee_p?.role} size="sm" /><b>{r.assignee_p?.name.split(" ")[0] ?? "anyone"}</b></span>
             <span className="faint small">{fmtDate(r.created_at)}</span>
             {due ? <span className={`due ${due.cls}`}>{due.label}</span> : null}
+            {edited(r)}
+            {editLink(r)}
           </div>
-          <div className="txt"><Tagged text={r.body} people={tagPeople} /></div>
+          <div className="txt">{text(r, <Tagged text={r.body} people={tagPeople} />)}</div>
           {filesOf(r)}
           <div className="foot">
             {canAdd ? <form action={setRequestDone.bind(null, a.id, r.id, true)}><SubmitButton className={`btn sm ${r.assignee === me.id ? "primary" : ""}`}><Icon n="check" /> Mark done</SubmitButton></form> : null}
@@ -538,9 +560,17 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
             <b>{n.author_p?.name}</b>
             <span className="faint small">{n.author_p ? ROLES[n.author_p.role as Role].label : ""}</span>
             <time>{fmtDate(n.created_at)}</time>
-            {n.kind === "request" ? <span className="faint small">· request</span> : canAdd ? <form action={togglePin.bind(null, a.id, n.id, !n.pinned)}><SubmitButton className={`link small pinlink ${n.pinned ? "on" : ""}`} title={n.pinned ? "Unpin" : "Pin to the top"}><Icon n="pin" /> {n.pinned ? "Unpin" : "Pin"}</SubmitButton></form> : null}
+            {n.kind === "request" ? <span className="faint small">· request</span> : (
+              <>
+                {edited(n)}
+                <span className="note-acts">
+                  {editLink(n)}
+                  {canAdd ? <form action={togglePin.bind(null, a.id, n.id, !n.pinned)}><SubmitButton className={`link small pinlink ${n.pinned ? "on" : ""}`} title={n.pinned ? "Unpin" : "Pin to the top"}><Icon n="pin" /> {n.pinned ? "Unpin" : "Pin"}</SubmitButton></form> : null}
+                </span>
+              </>
+            )}
           </div>
-          {n.kind === "request" ? reqCard(n) : <><p style={{ whiteSpace: "pre-wrap" }}><Tagged text={n.body} people={tagPeople} /></p>{filesOf(n)}</>}
+          {n.kind === "request" ? reqCard(n) : <>{text(n, <p style={{ whiteSpace: "pre-wrap" }}><Tagged text={n.body} people={tagPeople} /></p>)}{filesOf(n)}</>}
         </div>
       </div>
     );
@@ -566,8 +596,8 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
               <div key={n.id} className={`tl-item ${n.pinned ? "is-pinned" : ""}`}>
                 <Avatar name={me.name} role={me.role} size="sm" />
                 <div>
-                  <div className="head"><b>You</b><time>{fmtDate(n.created_at)}</time>{n.pinned ? <Pill tone="accent" plain>Pinned</Pill> : null}<form action={togglePin.bind(null, a.id, n.id, !n.pinned)}><SubmitButton className={`link small pinlink ${n.pinned ? "on" : ""}`}><Icon n="pin" /> {n.pinned ? "Unpin" : "Pin"}</SubmitButton></form></div>
-                  <p style={{ whiteSpace: "pre-wrap" }}>{n.body}</p>
+                  <div className="head"><b>You</b><time>{fmtDate(n.created_at)}</time>{edited(n)}{n.pinned ? <Pill tone="accent" plain>Pinned</Pill> : null}<span className="note-acts">{editLink(n)}<form action={togglePin.bind(null, a.id, n.id, !n.pinned)}><SubmitButton className={`link small pinlink ${n.pinned ? "on" : ""}`}><Icon n="pin" /> {n.pinned ? "Unpin" : "Pin"}</SubmitButton></form></span></div>
+                  {text(n, <p style={{ whiteSpace: "pre-wrap" }}>{n.body}</p>)}
                   {filesOf(n)}
                 </div>
               </div>

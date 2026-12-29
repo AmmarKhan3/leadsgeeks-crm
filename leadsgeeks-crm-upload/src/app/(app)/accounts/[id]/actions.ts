@@ -4,7 +4,7 @@ import { after } from "next/server";
 import { createClient, getProfile } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { CHECK_ORDER, CHECK_STATUS, chatbotState, chatbotStore, checkLabel, isChatbotState, itemLabel, type ChatbotState, type CheckStatus } from "@/lib/constants";
-import { canSeeAccount, leadToTell, planNoteNotices, readTags, tagRecipients, type TagPerson } from "@/lib/mentions-core";
+import { canSeeAccount, leadToTell, planEditNotices, planNoteNotices, readTags, tagRecipients, toldBefore, type TagPerson } from "@/lib/mentions-core";
 import { fmtDate, monthLabel } from "@/lib/format";
 import { notify, requireMember, assignmentNotes } from "@/lib/session";
 import { cleanUrl } from "@/lib/urls";
@@ -120,6 +120,19 @@ export async function addNote(accountId: string, formData: FormData) {
   await saveNote(accountId, formData);
 }
 
+/** The client's team and everyone, with whether each can open the client: what tags and notices are read against. */
+async function tagContext(accountId: string) {
+  const admin = createAdminClient();
+  const [{ data: acc }, { data: people }] = await Promise.all([
+    admin.from("accounts").select("business, cs_id, lead_id, sales_id, backend:account_backend(user_id)").eq("id", accountId).maybeSingle(),
+    admin.from("profiles").select("id, name, username, role, active"),
+  ]);
+  if (!acc) return null;
+  const team = acc as unknown as { business: string; cs_id: string | null; lead_id: string | null; sales_id: string | null; backend: { user_id: string }[] };
+  const list: TagPerson[] = ((people ?? []) as { id: string; name: string; username: string | null; role: string; active: boolean }[]).map((p) => ({ ...p, canSee: canSeeAccount(p, team) }));
+  return { team, list, byId: new Map(list.map((p) => [p.id, p])) };
+}
+
 const FILE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** Saves a note or request (with its files) and notifies the assignee, the people tagged and, for a request to a backend person, the client's team lead. Returns the names notified. */
@@ -156,15 +169,9 @@ async function saveNote(accountId: string, formData: FormData): Promise<string[]
   // Who hears about it: the request's assignee, the client's team lead when the assignee is a backend person, and
   // anyone @tagged who can open the client (mentions-core decides, with the same matching the browser used). The
   // note's text and its files' names are not sent.
-  const admin = createAdminClient();
-  const [{ data: acc }, { data: people }] = await Promise.all([
-    admin.from("accounts").select("business, cs_id, lead_id, sales_id, backend:account_backend(user_id)").eq("id", accountId).maybeSingle(),
-    admin.from("profiles").select("id, name, username, role, active"),
-  ]);
-  if (!acc) return [];
-  const team = acc as unknown as { business: string; cs_id: string | null; lead_id: string | null; sales_id: string | null; backend: { user_id: string }[] };
-  const list: TagPerson[] = ((people ?? []) as { id: string; name: string; username: string | null; role: string; active: boolean }[]).map((p) => ({ ...p, canSee: canSeeAccount(p, team) }));
-  const byId = new Map(list.map((p) => [p.id, p]));
+  const ctx = await tagContext(accountId);
+  if (!ctx) return [];
+  const { team, list, byId } = ctx;
   const a = assignee ? byId.get(assignee) : undefined;
   const tags = readTags(body, list, me.id);
   const leadId = leadToTell({ kind, isPrivate: is_private, meId: me.id, assignee: a, lead: team.lead_id ? byId.get(team.lead_id) : null, tagged: tagRecipients(tags) });
@@ -177,6 +184,79 @@ async function saveNote(accountId: string, formData: FormData): Promise<string[]
   // the shared channel hears who asked whom, never the text or the files; private notes and requests are never posted
   if (kind === "request") announce({ kind: "request_sent", who: me.name, business: team.business, to: a?.name ?? null }, accountId);
   return notices.map((n) => byId.get(n.user_id)?.name ?? "someone");
+}
+
+export type EditResult = { ok: true; changed: boolean; notified: string[]; at: number } | { ok: false; error: string; at: number };
+
+const EDIT_ERRORS: [string, string][] = [
+  ["note_changed", "This was changed somewhere else (another tab?) since you started editing. Your text is still in the box: copy it, then Cancel to see the latest version."],
+  ["request_done", "This request is finished. Reopen it first, then you can edit it."],
+  ["empty", "Write something first: the text can't be empty."],
+  ["too_long", "That's too long for one note. Shorten it or split it into two."],
+];
+
+/**
+ * Edits the text of the signed-in person's own note, request or private note (note_edit decides, in one
+ * transaction). `from` is the text they started from. Saving unchanged text does nothing; the same save sent again
+ * succeeds quietly. Only people the new text newly tags are told (toldBefore, mentions-core); never the text, and
+ * nothing goes to the shared channel.
+ */
+export async function editNote(accountId: string, noteId: string, _prev: EditResult | null, formData: FormData): Promise<EditResult> {
+  const at = Date.now();
+  let me;
+  try {
+    me = await requireMember();
+  } catch {
+    return { ok: false, error: "Your session has ended. Sign in again.", at };
+  }
+  const body = String(formData.get("body") ?? "");
+  const from = String(formData.get("from") ?? "");
+  if (!body.trim()) return { ok: false, error: EDIT_ERRORS[2][1], at };
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("note_edit", { p_note: noteId, p_from: from, p_body: body });
+  let saved = false;
+  if (error) {
+    const known = EDIT_ERRORS.find(([k]) => error.message.includes(k));
+    if (known) return { ok: false, error: known[1], at };
+    if (error.code === "42501") return { ok: false, error: "Only the person who wrote this can edit it, on a client they can still open.", at };
+    // the database may have saved it and only its reply was lost: look before saying it failed
+    const { data: now } = await supabase.from("notes").select("body").eq("id", noteId).maybeSingle();
+    if (now?.body !== body) return { ok: false, error: "It wasn't saved. Try again.", at };
+    saved = true;
+  } else {
+    saved = (data as { status?: string } | null)?.status === "saved";
+  }
+  revalidatePath(`/accounts/${accountId}`);
+  if (!saved) return { ok: true, changed: false, notified: [], at };
+  // who hears about it: only people the new text tags who were not told about this note before
+  const admin = createAdminClient();
+  const [{ data: note }, { data: versions }, ctx] = await Promise.all([
+    admin.from("notes").select("author, kind, assignee, is_private").eq("id", noteId).maybeSingle(),
+    admin.from("note_versions").select("body").eq("note_id", noteId).order("replaced_at").order("id"),
+    tagContext(accountId),
+  ]);
+  if (!note || note.is_private || !ctx) return { ok: true, changed: true, notified: [], at };
+  const kind = note.kind as "note" | "request";
+  const told = toldBefore({
+    authorId: note.author, kind, assignee: note.assignee ? ctx.byId.get(note.assignee) : null,
+    lead: ctx.team.lead_id ? ctx.byId.get(ctx.team.lead_id) : null, earlier: (versions ?? []).map((v) => v.body as string), people: ctx.list,
+  });
+  const notices = planEditNotices({ me, accountId, business: ctx.team.business, kind, isPrivate: false, tags: readTags(body, ctx.list, me.id), told });
+  await notify(notices);
+  return { ok: true, changed: true, notified: notices.map((n) => ctx.byId.get(n.user_id)?.name ?? "someone"), at };
+}
+
+/** Earlier versions of a note: the database shows them only to its author, and to admins for a team note. */
+export async function noteVersions(noteId: string): Promise<{ ok: true; versions: { body: string; written_at: string; replaced_at: string; by: string | null }[] } | { ok: false; error: string }> {
+  try {
+    await requireMember();
+  } catch {
+    return { ok: false, error: "Your session has ended. Sign in again." };
+  }
+  const supabase = await createClient();
+  const { data, error } = await supabase.from("note_versions").select("body, written_at, replaced_at, by:profiles!note_versions_replaced_by_fkey(name)").eq("note_id", noteId).order("replaced_at", { ascending: false }).order("id", { ascending: false });
+  if (error) return { ok: false, error: "The earlier versions couldn't be loaded. Try again." };
+  return { ok: true, versions: (data ?? []).map((v) => ({ body: v.body as string, written_at: v.written_at as string, replaced_at: v.replaced_at as string, by: (v.by as unknown as { name: string } | null)?.name ?? null })) };
 }
 
 export async function setRequestDone(accountId: string, noteId: string, done: boolean) {
