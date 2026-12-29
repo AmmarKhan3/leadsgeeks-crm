@@ -841,7 +841,7 @@ button.edited:hover { color: var(--accent-deep); }
 .edit-blocked { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 6px; padding: 8px 10px; border-radius: 8px; background: var(--surface-2, #f6f6f4); color: var(--fg-2); }
 .edit-said { display: inline-flex; align-items: center; gap: 4px; margin-top: 2px; }
 .req .req-edit { display: contents; }
-.req .req-edit > .edit-blocked, .req .req-edit > .edit-said { flex-basis: 100%; }
+.req .req-edit > .edit-blocked, .req .req-edit > .edit-said, .req .req-edit > .note-edit { flex-basis: 100%; }
 .versions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; max-height: 60vh; overflow: auto; }
 .versions li { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere; }
 @keyframes edit-in { from { opacity: 0; transform: translateY(-2px); } to { opacity: 1; transform: none; } }

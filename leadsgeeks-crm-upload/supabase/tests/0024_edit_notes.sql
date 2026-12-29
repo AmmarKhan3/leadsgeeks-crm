@@ -154,6 +154,31 @@ do $$ begin
   perform pg_temp.check((select count(*) from change_log where account_id = (select id from acc) and area = 'Notes' and text in ('Note edited', 'Request edited') and at >= (select min(replaced_at) from note_versions)) = 3, 'three Timeline lines: no line for the private edits');
 end $$;
 
+-- line endings: a form sends CRLF, a script or import may have stored LF; they count as the same text
+do $$
+declare lf uuid := gen_random_uuid(); crlf uuid := gen_random_uuid(); v0 int;
+begin
+  insert into n values ('lf', lf), ('crlf', crlf);
+  insert into notes (id, account_id, author, body) values
+    (lf, (select id from acc), (select v from ids where k = 'cs'), E'line one\nline two'),
+    (crlf, (select id from acc), (select v from ids where k = 'cs'), E'line one\r\nline two');
+  -- stored LF, started from (and sent) CRLF: the same text, not "changed somewhere else"
+  perform pg_temp.check(pg_temp.try_edit('cs', 'lf', E'line one\r\nline two', E'line one\r\nline two') = 'same', 'LF stored, CRLF sent unchanged: same');
+  perform pg_temp.check(pg_temp.try_edit('cs', 'crlf', E'line one\nline two', E'line one\nline two') = 'same', 'CRLF stored, LF sent unchanged: same');
+  perform pg_temp.check(pg_temp.vcount('lf') = 0 and pg_temp.vcount('crlf') = 0 and (select count(*) from notes where id in (lf, crlf) and edited_at is not null) = 0, 'no version or mark for a line-ending difference');
+  -- an LF note can be edited from the CRLF the box sends
+  perform pg_temp.check(pg_temp.try_edit('cs', 'lf', E'line one\r\nline two', E'line one\r\nline two\r\nline three') = 'saved', 'LF note edited from CRLF');
+  perform pg_temp.check(pg_temp.body('lf') = E'line one\r\nline two\r\nline three' and pg_temp.vcount('lf') = 1, 'saved once');
+  -- the same save again, from the old text, with the other line ending: repeat
+  perform pg_temp.check(pg_temp.try_edit('cs', 'lf', E'line one\nline two', E'line one\nline two\nline three') = 'repeat', 'repeat across line endings');
+  perform pg_temp.check(pg_temp.vcount('lf') = 1, 'still one version');
+  -- a real change from a stale start is still refused
+  perform pg_temp.check(pg_temp.try_edit('cs', 'lf', E'line one\nline two', E'something else') = 'note_changed', 'stale start still refused');
+  -- a trailing space is a different text for the database; the app trims before sending (tested in the browser)
+  v0 := pg_temp.vcount('crlf');
+  perform pg_temp.check(pg_temp.try_edit('cs', 'crlf', E'line one\r\nline two', E'line one\r\nline two') = 'same' and pg_temp.vcount('crlf') = v0, 'unchanged CRLF: same');
+end $$;
+
 -- ---------------------------------------------------------------- 3. who can read earlier versions
 create function pg_temp.sees(who text, note text) returns int language plpgsql as $$
 declare c int;

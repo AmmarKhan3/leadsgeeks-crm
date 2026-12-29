@@ -12,7 +12,7 @@
 --    the old version, the new text and the edited time, and writes the Timeline line ("Note edited" / "Request
 --    edited", never the text; nothing for private notes). It takes the text the person started from, so an edit
 --    made meanwhile in another tab is never overwritten by surprise, and the same save sent twice changes nothing
---    the second time.
+--    the second time. Texts are compared with CRLF and LF line endings treated alike.
 -- 4) notes_guard: before, a note's author, and any admin, could change its text directly without a trace, and its
 --    private flag. Now the text and edited time change only through note_edit, and the private flag never changes
 --    after posting, for everyone (the server's own key too; nothing in the app changed them directly). Mark done,
@@ -105,12 +105,15 @@ begin
   if not found or n.author is distinct from me or not (n.account_id in (select visible_account_ids())) then
     raise exception 'Not allowed' using errcode = '42501';
   end if;
-  if n.body = p_body then
-    return jsonb_build_object('status', case when p_from = p_body then 'same' else 'repeat' end,
+  -- texts are compared with line endings made the same: a form sends CRLF, a script or import may have stored LF
+  if replace(n.body, E'\r\n', E'\n') = replace(p_body, E'\r\n', E'\n') then
+    return jsonb_build_object('status', case when replace(coalesce(p_from, ''), E'\r\n', E'\n') = replace(p_body, E'\r\n', E'\n') then 'same' else 'repeat' end,
       'kind', n.kind, 'is_private', n.is_private, 'assignee', n.assignee, 'status_now', n.status);
   end if;
   if n.kind = 'request' and n.status = 'done' then raise exception 'request_done' using errcode = 'P0001'; end if;
-  if p_from is distinct from n.body then raise exception 'note_changed' using errcode = 'P0001'; end if;
+  if p_from is null or replace(p_from, E'\r\n', E'\n') <> replace(n.body, E'\r\n', E'\n') then
+    raise exception 'note_changed' using errcode = 'P0001';
+  end if;
   insert into note_versions (note_id, body, written_by, written_at, replaced_by)
   values (n.id, n.body, n.author, coalesce(n.edited_at, n.created_at), me);
   -- the guard lets the text and edited time change only while this is set, for this note, in this transaction

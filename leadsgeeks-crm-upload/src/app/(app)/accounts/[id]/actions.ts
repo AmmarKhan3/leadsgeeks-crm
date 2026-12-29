@@ -186,6 +186,9 @@ async function saveNote(accountId: string, formData: FormData): Promise<string[]
   return notices.map((n) => byId.get(n.user_id)?.name ?? "someone");
 }
 
+/** Two texts are the same note text when they differ only in line endings (a form sends CRLF, a script may store LF). */
+const sameText = (a: string, b: string) => a.replace(/\r\n/g, "\n") === b.replace(/\r\n/g, "\n");
+
 export type EditResult = { ok: true; changed: boolean; notified: string[]; at: number } | { ok: false; error: string; at: number };
 
 const EDIT_ERRORS: [string, string][] = [
@@ -209,19 +212,23 @@ export async function editNote(accountId: string, noteId: string, _prev: EditRes
   } catch {
     return { ok: false, error: "Your session has ended. Sign in again.", at };
   }
-  const body = String(formData.get("body") ?? "");
+  // trimmed like a posted note, so a space or an empty line added at the end is not an edit
+  const body = String(formData.get("body") ?? "").trim();
   const from = String(formData.get("from") ?? "");
-  if (!body.trim()) return { ok: false, error: EDIT_ERRORS[2][1], at };
+  if (!body) return { ok: false, error: EDIT_ERRORS[2][1], at };
   const supabase = await createClient();
   const { data, error } = await supabase.rpc("note_edit", { p_note: noteId, p_from: from, p_body: body });
   let saved = false;
   if (error) {
     const known = EDIT_ERRORS.find(([k]) => error.message.includes(k));
+    // changed in another tab, or finished by someone: refresh the page so Cancel shows the newest note (the open
+    // box keeps what was typed)
+    if (known && (known[0] === "note_changed" || known[0] === "request_done")) revalidatePath(`/accounts/${accountId}`);
     if (known) return { ok: false, error: known[1], at };
     if (error.code === "42501") return { ok: false, error: "Only the person who wrote this can edit it, on a client they can still open.", at };
     // the database may have saved it and only its reply was lost: look before saying it failed
     const { data: now } = await supabase.from("notes").select("body").eq("id", noteId).maybeSingle();
-    if (now?.body !== body) return { ok: false, error: "It wasn't saved. Try again.", at };
+    if (now?.body == null || !sameText(now.body, body)) return { ok: false, error: "It wasn't saved. Try again.", at };
     saved = true;
   } else {
     saved = (data as { status?: string } | null)?.status === "saved";

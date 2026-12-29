@@ -26,8 +26,41 @@ const useOpen = (id: string) => {
 };
 const setOpen = (id: string, on: boolean) => {
   if (on) open.add(id);
-  else open.delete(id);
+  else {
+    open.delete(id);
+    drafts.delete(id);
+  }
   emit();
+};
+// An open box's state, kept here and not in the component, so it survives the note moving on the page (an open
+// request that someone finishes moves from "Open requests" to History, which mounts it afresh): the text they
+// started from (exactly as stored), what they typed, and whether the request was already finished when they picked
+// Edit.
+type Draft = { from: string; text: string; openedDone: boolean };
+const drafts = new Map<string, Draft>();
+const draftFor = (id: string, body: string, done: boolean): Draft => {
+  let d = drafts.get(id);
+  if (!d) drafts.set(id, (d = { from: body, text: body.replace(/\r\n/g, "\n"), openedDone: done }));
+  return d;
+};
+const keepText = (id: string, text: string) => {
+  const d = drafts.get(id);
+  if (d) d.text = text;
+};
+// How many copies of each note's text are on the page. When the last goes (another tab, another client), the box
+// is forgotten; checked a moment later, so a note that only moved (or a refresh of the same page) keeps its box.
+const mounted = new Map<string, number>();
+const mount = (id: string) => {
+  mounted.set(id, (mounted.get(id) ?? 0) + 1);
+  return () => {
+    mounted.set(id, (mounted.get(id) ?? 1) - 1);
+    setTimeout(() => {
+      if ((mounted.get(id) ?? 0) > 0) return;
+      mounted.delete(id);
+      drafts.delete(id);
+      if (open.delete(id)) emit();
+    }, 0);
+  };
 };
 const editId = (noteId: string) => `edit-${noteId}`;
 const focusEdit = (noteId: string) => requestAnimationFrame(() => document.getElementById(editId(noteId))?.focus());
@@ -65,6 +98,7 @@ export function EditableText({ accountId, noteId, body, kind, isPrivate, done, p
 }) {
   const editing = useOpen(noteId);
   const [said, setSaid] = useState<string | null>(null);
+  useEffect(() => mount(noteId), [noteId]);
   // one live region that stays on the page, so screen readers hear "Saved"
   const status = <span role="status" aria-live="polite" className={said ? "small tag-done edit-said" : "sr-only"}>{said ? <><Icon n="check" size={13} /> {said}</> : null}</span>;
   if (!editing) {
@@ -75,7 +109,10 @@ export function EditableText({ accountId, noteId, body, kind, isPrivate, done, p
       </>
     );
   }
-  if (done) {
+  // A request already finished when Edit was picked says so. If someone finishes it while the box is open, the box
+  // and the typed text stay, with the server's message.
+  const draft = draftFor(noteId, body, done);
+  if (draft.openedDone) {
     return (
       <>
         {children}
@@ -89,7 +126,7 @@ export function EditableText({ accountId, noteId, body, kind, isPrivate, done, p
   }
   return (
     <Editor
-      {...{ accountId, noteId, body, kind, isPrivate, people, meId, assignee, leadId, earlier }}
+      {...{ accountId, noteId, draft, done, kind, isPrivate, people, meId, assignee, leadId, earlier }}
       onDone={(msg) => {
         setSaid(msg);
         setOpen(noteId, false);
@@ -99,10 +136,12 @@ export function EditableText({ accountId, noteId, body, kind, isPrivate, done, p
   );
 }
 
-function Editor({ accountId, noteId, body, kind, isPrivate, people, meId, assignee, leadId, earlier, onDone }: {
+function Editor({ accountId, noteId, draft, done, kind, isPrivate, people, meId, assignee, leadId, earlier, onDone }: {
   accountId: string;
   noteId: string;
-  body: string;
+  draft: Draft;
+  /** the request is finished now (someone finished it while the box was open) */
+  done: boolean;
   kind: "note" | "request";
   isPrivate: boolean;
   people: TagPerson[];
@@ -112,14 +151,21 @@ function Editor({ accountId, noteId, body, kind, isPrivate, people, meId, assign
   earlier: string[];
   onDone: (said: string | null) => void;
 }) {
-  // the text they started from: the server refuses the save if the note changed since (another tab)
-  const [from] = useState(body);
-  const [text, setText] = useState(body);
+  // the text they started from, exactly as stored: the server refuses the save if the note changed since (another
+  // tab). The box works on the LF form (a textarea's value and caret positions use LF; a posted note is stored with
+  // CRLF), and spaces at the ends do not count, as when posting.
+  const from = draft.from;
+  const start = from.replace(/\r\n/g, "\n");
+  const [text, setTextState] = useState(draft.text);
+  const setText = (v: string) => {
+    keepText(noteId, v);
+    setTextState(v);
+  };
   const [asking, setAsking] = useState(false);
   const [result, action, pending] = useActionState<EditResult | null, FormData>(editNote.bind(null, accountId, noteId), null);
   const box = useRef<HTMLTextAreaElement | null>(null);
   const keep = useRef<HTMLButtonElement>(null);
-  const dirty = text !== from;
+  const dirty = text.trim() !== start.trim();
   const empty = !text.trim();
 
   // focus the box with the caret at the end when it opens
@@ -197,7 +243,7 @@ function Editor({ accountId, noteId, body, kind, isPrivate, people, meId, assign
           )}
           <button type="button" className="btn sm ghost" onClick={cancel} disabled={pending}>Cancel</button>
           <span role="status" aria-live="polite" className="small">
-            {empty ? <span className="vault-err">The text can&apos;t be empty.</span> : result && !result.ok && !pending ? <span className="vault-err">{result.error}</span> : null}
+            {empty ? <span className="vault-err">The text can&apos;t be empty.</span> : result && !result.ok && !pending ? <span className="vault-err">{result.error}</span> : done && !pending ? <span className="vault-err">This request is finished. Reopen it first, then you can edit it.</span> : null}
           </span>
         </div>
       )}
