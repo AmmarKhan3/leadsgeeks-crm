@@ -43,6 +43,12 @@ const draftFor = (id: string, body: string, done: boolean): Draft => {
   if (!d) drafts.set(id, (d = { from: body, text: body.replace(/\r\n/g, "\n"), openedDone: done }));
   return d;
 };
+/** The request was finished when Edit was picked and has been reopened since: start the box from the current text. */
+const restart = (id: string, body: string): Draft => {
+  const d: Draft = { from: body, text: body.replace(/\r\n/g, "\n"), openedDone: false };
+  drafts.set(id, d);
+  return d;
+};
 const keepText = (id: string, text: string) => {
   const d = drafts.get(id);
   if (d) d.text = text;
@@ -111,7 +117,10 @@ export function EditableText({ accountId, noteId, body, kind, isPrivate, done, p
   }
   // A request already finished when Edit was picked says so. If someone finishes it while the box is open, the box
   // and the typed text stay, with the server's message.
-  const draft = draftFor(noteId, body, done);
+  // The message shows only while the request is finished now: once it is reopened (Reopen, without pressing OK), the
+  // box opens from the current text, and finishing it again then keeps the box and the typed text.
+  let draft = draftFor(noteId, body, done);
+  if (draft.openedDone && !done) draft = restart(noteId, body);
   if (draft.openedDone) {
     return (
       <>
