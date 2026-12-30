@@ -70,6 +70,8 @@ const mount = (id: string) => {
 };
 const editId = (noteId: string) => `edit-${noteId}`;
 const focusEdit = (noteId: string) => requestAnimationFrame(() => document.getElementById(editId(noteId))?.focus());
+// The same store, Edit link and "Edited" mark serve the follow-ups tab (followups.tsx): one way of editing.
+export { useOpen as useEditOpen, setOpen as setEditOpen, mount as mountEdit, focusEdit };
 
 /** "Edit", a small quiet link shown only to the note's author. */
 export function EditLink({ noteId, label = "Edit" }: { noteId: string; label?: string }) {
@@ -264,30 +266,41 @@ function Editor({ accountId, noteId, draft, done, kind, isPrivate, people, meId,
  * "Edited" with the date and time, for everyone who can read the note. For the note's author (and admins, for a
  * team note) it opens the earlier versions; the database decides who may read them.
  */
-export function EditedMark({ noteId, editedAt, canOpen, isPrivate }: { noteId: string; editedAt: string; canOpen: boolean; isPrivate: boolean }) {
+export type VersionsResult = { ok: true; versions: { body: string; written_at: string; replaced_at: string; by: string | null; label?: string }[] } | { ok: false; error: string };
+
+export function EditedMark({ noteId, editedAt, canOpen, isPrivate, load }: {
+  noteId: string;
+  editedAt: string;
+  canOpen: boolean;
+  isPrivate: boolean;
+  /** where the earlier versions come from (a note's, by default) */
+  load?: () => Promise<VersionsResult>;
+}) {
   const [show, setShow] = useState(false);
   const when = fmtEastern(editedAt);
   if (!canOpen) return <span className="edited faint small">· Edited <time dateTime={editedAt}>{when}</time></span>;
   return (
     <>
       <button type="button" className="link small edited" aria-haspopup="dialog" onClick={() => setShow(true)}>· Edited <time dateTime={editedAt}>{when}</time><span className="sr-only">. Show earlier versions</span></button>
-      {show ? <Versions noteId={noteId} editedAt={editedAt} isPrivate={isPrivate} onClose={() => setShow(false)} /> : null}
+      {show ? <Versions load={load ?? (() => noteVersions(noteId))} editedAt={editedAt} isPrivate={isPrivate} onClose={() => setShow(false)} /> : null}
     </>
   );
 }
 
-function Versions({ noteId, editedAt, isPrivate, onClose }: { noteId: string; editedAt: string; isPrivate: boolean; onClose: () => void }) {
-  const [state, setState] = useState<Awaited<ReturnType<typeof noteVersions>> | null>(null);
+function Versions({ load, editedAt, isPrivate, onClose }: { load: () => Promise<VersionsResult>; editedAt: string; isPrivate: boolean; onClose: () => void }) {
+  const [state, setState] = useState<VersionsResult | null>(null);
   useEffect(() => {
     let live = true;
-    noteVersions(noteId).then(
+    load().then(
       (r) => live && setState(r),
       () => live && setState({ ok: false, error: "The earlier versions couldn't be loaded. Try again." }),
     );
     return () => {
       live = false;
     };
-  }, [noteId]);
+    // loaded once, when the window opens
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   return (
     <Modal title="Earlier versions" onClose={onClose}>
       <p className="small muted" style={{ marginTop: 0 }}>Last edited {fmtEastern(editedAt)}. Newest first. {isPrivate ? "Only you can see these" : "Only the author and admins can see these"}, and nobody can change or remove them.</p>
@@ -301,7 +314,7 @@ function Versions({ noteId, editedAt, isPrivate, onClose }: { noteId: string; ed
         <ol className="versions">
           {state.versions.map((v, i) => (
             <li key={i}>
-              <div className="small faint">Written {fmtEastern(v.written_at)} · replaced {fmtEastern(v.replaced_at)}{v.by ? ` by ${v.by}` : ""}</div>
+              <div className="small faint">{v.label ? <b>{v.label} · </b> : null}Written {fmtEastern(v.written_at)} · replaced {fmtEastern(v.replaced_at)}{v.by ? ` by ${v.by}` : ""}</div>
               <p style={{ whiteSpace: "pre-wrap", margin: "4px 0 0" }}>{v.body}</p>
             </li>
           ))}

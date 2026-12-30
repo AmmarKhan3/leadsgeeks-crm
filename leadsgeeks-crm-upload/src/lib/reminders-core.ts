@@ -5,9 +5,12 @@
 // on the report day (a reminder that falls on a weekend moves to the Friday before), then each working day while
 // late. The team lead and the CS owner are told once when a report is late. Only approved clients with status
 // Active or Past due, past their first full month, from the clean start month on. Uploading stops it.
-// Access waiting on the client 3 or more days: the CS owner, each working day. Mondays: a summary for admins.
+// Access waiting on the client 3 or more days: the CS owner, each working day. Follow-ups (followups-core.ts): the
+// client's active CS owner, one grouped line each working day while clients have had no contact for 10 days.
+// Mondays: a summary for admins, follow-ups included.
 // Nothing missing means no message. Never: passwords, usernames, amounts, notes.
 
+import { followUpLine, followUpWeekly, quietClients, type FuStats } from "./followups-core.ts";
 import { DEFAULT_COUNTING_FROM, REPORT_STATUSES, cleanDueDay, dateIn, daysBetween, nextMonth, prevMonth } from "./schedule.ts";
 
 export const ZONES = ["Asia/Karachi", "America/New_York"] as const;
@@ -60,6 +63,8 @@ export type RInput = {
   countingFrom?: string;
   /** once-only keys already sent (late notices) */
   sentOnce: Set<string>;
+  /** follow-ups per client (absent: no follow-up lines) */
+  followUps?: Map<string, FuStats>;
 };
 export type Digest = { user_id: string; date: string; text: string; lines: string[]; onceKeys: string[]; accountId: string | null };
 
@@ -138,7 +143,18 @@ export function digestFor(p: RPerson, date: string, i: RInput): Digest | null {
     const longest = Math.max(...xs.map((x) => daysBetween(x.since, date)));
     lines.push(`${a.business} is still waiting on the client for ${xs.map((x) => x.label).sort().join(", ")} (up to ${plural(longest, "day")}).`);
   }
-  if (p.role === "admin" && weekday(date) === 1) lines.push(...mondaySummary(date, i, active, name));
+  if (i.followUps) {
+    const line = followUpLine(p, i.accounts, i.followUps, date);
+    if (line) {
+      lines.push(line);
+      quietClients(i.accounts.filter((a) => a.cs_id === p.id), i.followUps, date).forEach((x) => touched.add(x.c.id));
+    }
+  }
+  if (p.role === "admin" && weekday(date) === 1) {
+    lines.push(...mondaySummary(date, i, active, name));
+    const weekly = i.followUps ? followUpWeekly(i.people, i.accounts, i.followUps, date) : null;
+    if (weekly) lines.push(weekly);
+  }
   if (!lines.length) return null;
   const head = `Your CRM reminders for ${dayName(date)}:`;
   return { user_id: p.id, date, lines, onceKeys, text: [head, ...lines.map((l) => `• ${l}`)].join("\n"), accountId: touched.size === 1 ? [...touched][0] : null };

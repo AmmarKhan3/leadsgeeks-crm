@@ -33,8 +33,13 @@ import { Tagged, asTagPeople } from "@/components/tagged";
 import { NoteComposer, PrivateComposer } from "./note-composer";
 import { NoteFiles } from "./attachments";
 import { isPreviewable } from "@/lib/file-check";
+import { MINIMUM, byMonth, canFollowUp, channelLabel, dateRange, followUpState, type Channel, type FuStats } from "@/lib/followups-core";
+import { dayName, monthName, remindAtOf } from "@/lib/reminders-core";
+import { dateIn } from "@/lib/schedule";
+import { FollowUpEditLink, FollowUpForm, FollowUpText, RemoveFollowUp } from "./followups-lazy";
 
-type Tab = "overview" | "checklist" | "logins" | "reports" | "billing" | "notes" | "timeline";
+type Tab = "overview" | "checklist" | "logins" | "reports" | "followups" | "billing" | "notes" | "timeline";
+const TABS: Tab[] = ["overview", "checklist", "logins", "reports", "followups", "billing", "notes", "timeline"];
 type SP = { tab?: Tab | "changes"; edit?: string; f?: string; view?: string; area?: string; add?: string; tl?: string };
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
@@ -49,20 +54,29 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
   const me = (await getProfile())!;
   const p = perms(me.role);
   // the old "Change log" tab is now the Timeline; old links keep working
-  const tab: Tab = sp.tab === "changes" ? "timeline" : sp.tab ?? "overview";
+  const asked = sp.tab === "changes" ? "timeline" : sp.tab;
+  let tab: Tab = asked && TABS.includes(asked) ? asked : "overview";
   const supabase = await createClient();
   const today = businessToday();
   const lm = prevMonth(today.slice(0, 7)); // the month this month's report covers
   // The header and the tab badges load first (the badges in one database call, under the person's own row-level
   // security); each tab then loads only its own data, inside a Suspense boundary so the page shows at once.
-  const [a, counts, team, loginCount, countingFrom] = await Promise.all([
+  const [a, counts, team, loginCount, countingFrom, fuRow] = await Promise.all([
     getAccount(id),
     supabase.rpc("account_tab_counts", { p_account: id, p_last_month: `${lm}-01` }).single(),
     p.reassign ? listTeam() : Promise.resolve([]),
     supabase.from("vault_logins").select("id", { count: "exact", head: true }).eq("account_id", id),
     getCountingFrom(),
+    // follow-ups: only admins and roles that can be a CS owner ask; the database answers only for those who may
+    me.role === "admin" || me.role === "cs" || me.role === "lead" ? supabase.rpc("follow_up_stats", { p_account: id }).maybeSingle() : Promise.resolve({ data: null }),
   ]);
   if (!a) notFound();
+  // Follow-ups: admins and this client's CS owner (customer success or team lead). For everyone else the tab does
+  // not exist: no tab, no badge, and ?tab=followups shows the Overview, as any unknown tab does.
+  type FuRow = FuStats & { today: string };
+  const fu = canFollowUp(me, a) && fuRow.data ? (fuRow.data as FuRow) : null;
+  const fuState = fu ? followUpState(a, fu, fu.today) : null;
+  if (tab === "followups" && !fu) tab = "overview";
   // who may see this client's logins (the database checks the same rule again on every call)
   const access = vaultAccess(me, a);
   const canLogins = access !== null;
@@ -82,6 +96,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
     ["checklist", "Access checklist", <span key="c" className={`badge ${requested ? "warn" : ""}`}>{have}/{accessTotal}</span>],
     ...(canLogins ? ([["logins", "Logins", access === "ask" ? <Icon key="l" n="lock" /> : <span key="l" className="badge">{loginCount.count ?? 0}</span>]] as [Tab, string, React.ReactNode][]) : []),
     ["reports", "Reports", missingReport ? <span key="r" className="badge warn">overdue</span> : <span key="r" className="badge">{c.reports}</span>],
+    ...(fuState ? ([["followups", "Follow-ups", <span key="f" className={`badge ${fuState.reminderOn ? "warn" : ""}`} title={fuState.reminderOn ? "No contact in the last 10 days" : undefined}>{fuState.count}</span>]] as [Tab, string, React.ReactNode][]) : []),
     ["billing", "Billing", p.billing ? null : <Icon key="b" n="lock" />],
     ["notes", "Notes & requests", c.open_requests ? <span key="n" className="badge warn">{c.open_requests} open</span> : <span key="n" className="badge">{c.notes}</span>],
     ["timeline", "Timeline", null],
@@ -177,6 +192,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
         {tab === "checklist" ? <ChecklistTab a={a} /> : null}
         {tab === "logins" ? (canLogins ? <LoginsTab a={a} /> : <div className="card"><Empty icon="lock" title="Logins are kept for the client's team" text="Admins, the team lead, the assigned backend people and the CS owner see this client's logins." /></div>) : null}
         {tab === "reports" ? <ReportsTab a={a} /> : null}
+        {tab === "followups" && fu ? <FollowUpsTab a={a} stats={fu} /> : null}
         {tab === "billing" ? (p.billing ? <Billing a={a} meName={me.name} /> : <div className="card"><Empty icon="lock" title="Billing is visible to Customer Success and Admins only" text={`Signed in as ${me.name} (${ROLES[me.role].label}). Ask the CS owner${a.cs?.name ? `, ${a.cs.name},` : ""} if you need billing details.`} /></div>) : null}
         {tab === "notes" ? <NotesTab a={a} /> : null}
         {tab === "timeline" ? <TimelineTab a={a} filter={isTimelineFilter(sp.tl) ? sp.tl : "all"} /> : null}
@@ -203,6 +219,94 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
   async function ReportsTab({ a }: { a: Account }) {
     const { data: reports } = await supabase.from("reports").select("id, month, file_path, file_name, uploaded_at, uploader:profiles(name, role)").eq("account_id", a.id).order("month", { ascending: false });
     return <Reports a={a} reports={reports ?? []} missing={missingReport} canUpload={canUploadReport(me, a)} live={live} />;
+  }
+
+  async function FollowUpsTab({ a, stats }: { a: Account; stats: FuStats & { today: string } }) {
+    const today = stats.today;
+    const [{ data: rows }, { data: prefs }] = await Promise.all([
+      supabase.from("follow_ups").select("id, channel, contact_on, summary, author, created_at, edited_at, removed_at, author_p:profiles!follow_ups_author_fkey(name, role), remover:profiles!follow_ups_removed_by_fkey(name)").eq("account_id", a.id).order("contact_on", { ascending: false }).order("created_at", { ascending: false }),
+      supabase.from("profiles").select("notify_prefs").eq("id", me.id).maybeSingle(),
+    ]);
+    // the day a contact was logged, on the person's own calendar (as "today")
+    const zone = remindAtOf(me.role, (prefs?.notify_prefs as { remind_at?: unknown } | null)?.remind_at).zone;
+    type R = NonNullable<typeof rows>[number] & { author_p: { name: string; role: Role } | null; remover: { name: string } | null };
+    const all = (rows ?? []) as R[];
+    const st = followUpState(a, stats, today);
+    const isAdmin = me.role === "admin";
+    const last = all.find((r) => !r.removed_at);
+    const range = dateRange(today);
+    const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+    const ago = st.quietDays === null ? "None logged" : st.quietDays === 0 ? "Today" : st.quietDays === 1 ? "Yesterday" : `${st.quietDays} days ago`;
+    const left = Math.max(0, MINIMUM - st.count);
+    return (
+      <div className="card fu-card">
+        <div className="card-h">
+          <h3>Follow-ups</h3>
+          <span className="muted small fu-private"><Icon n="lock" size={13} /> Only admins and this client&apos;s customer success person see this tab</span>
+        </div>
+        <div className="fu-facts">
+          <div className={`fu-fact ${st.under ? "bad" : ""}`}>
+            <span className="k">Last 30 days</span>
+            <span className="v">{plural(st.count, "contact")}</span>
+            <span className="fu-bar" aria-hidden="true">{Array.from({ length: MINIMUM }, (_, i) => <i key={i} className={i < st.count ? "on" : ""} />)}</span>
+            <span className="d">{left ? `${left} more to reach the minimum of ${MINIMUM}` : `Minimum of ${MINIMUM} met`}</span>
+          </div>
+          <div className={`fu-fact ${st.reminderOn ? (st.under ? "bad" : "warn") : ""}`}>
+            <span className="k">Last contact</span>
+            <span className="v">{ago}</span>
+            <span className="d">{last ? `${dayName(last.contact_on)}, ${channelLabel(last.channel)}, ${last.author_p?.name ?? "someone"}` : "Log the first contact below"}</span>
+          </div>
+          <div className={`fu-fact ${st.reminderOn ? (st.under ? "bad" : "warn") : ""}`}>
+            <span className="k">Reminder</span>
+            {st.off ? (
+              <><span className="v">Off</span><span className="d">{st.off}</span></>
+            ) : st.reminderOn ? (
+              <><span className="v">On</span><span className="d">Goes out every working day until a contact is logged</span></>
+            ) : (
+              <><span className="v">Starts {dayName(st.remindFrom)}</span><span className="d">Only if there is no contact for 10 days</span></>
+            )}
+          </div>
+        </div>
+        <div className="fu-log">
+          <FollowUpForm accountId={a.id} today={today} min={range.min} />
+        </div>
+        <div className="card-b" style={{ paddingTop: 4, paddingBottom: 4 }}>
+          {all.length ? byMonth(all).map(([ym, list]) => {
+            const n = list.filter((r) => !r.removed_at).length;
+            return (
+              <section key={ym} aria-label={monthName(ym)}>
+                <div className="acc-group">{monthName(ym)} · {plural(n, "contact")}</div>
+                <div className="timeline">
+                  {list.map((r) => {
+                    const logged = dateIn(zone, new Date(r.created_at));
+                    const mine = r.author === me.id && !r.removed_at;
+                    return (
+                      <div key={r.id} className={`tl-item fu-item ${r.removed_at ? "fu-removed" : ""}`}>
+                        <Avatar name={r.author_p?.name ?? "?"} role={r.author_p?.role} size="sm" />
+                        <div>
+                          <div className="head">
+                            <b>{r.author_p?.name ?? "Someone"}</b>
+                            <span className={`fu-ch ${r.channel}`}><Icon n={r.channel === "call" ? "phone" : r.channel === "sms" ? "message" : "mail"} size={13} /> {channelLabel(r.channel)}</span>
+                            <time dateTime={r.contact_on}>{dayName(r.contact_on)}</time>
+                            {logged !== r.contact_on ? <span className="faint small">· logged {dayName(logged)}</span> : null}
+                            <span className="note-acts">
+                              {mine ? <FollowUpEditLink id={r.id} /> : null}
+                              {isAdmin && !r.removed_at ? <RemoveFollowUp accountId={a.id} id={r.id} label={`the ${channelLabel(r.channel)} on ${dayName(r.contact_on)}`} /> : null}
+                            </span>
+                          </div>
+                          <FollowUpText accountId={a.id} entry={{ id: r.id, channel: r.channel as Channel, summary: r.summary, edited_at: r.edited_at, removed: !!r.removed_at }} canEdit={mine} canOpenVersions={r.author === me.id || isAdmin} />
+                          {r.removed_at ? <p className="small fu-removed-note"><Icon n="trash" size={13} /> Removed by {r.remover?.name ?? "an admin"} on {dayName(dateIn(zone, new Date(r.removed_at)))}. It no longer counts; only admins see it.</p> : null}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            );
+          }) : <p className="muted" style={{ padding: "12px 0" }}>No contacts logged yet.</p>}
+        </div>
+      </div>
+    );
   }
 
   async function NotesTab({ a }: { a: Account }) {

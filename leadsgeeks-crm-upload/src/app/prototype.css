@@ -846,3 +846,9 @@ button.edited:hover { color: var(--accent-deep); }
 .versions li { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere; }
 @keyframes edit-in { from { opacity: 0; transform: translateY(-2px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .note-edit { animation: none; } }
+
+
+/* an extra list column whose words come from the server (follow-ups, for those who may see them) */
+.xcol-cell .sub { display: block; }
+.xcol-cell.warn b { color: var(--warn); }
+.xcol-cell.bad b { color: var(--bad); }

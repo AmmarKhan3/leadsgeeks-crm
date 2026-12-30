@@ -10,6 +10,7 @@ import { notify, requireMember, assignmentNotes } from "@/lib/session";
 import { cleanUrl } from "@/lib/urls";
 import { announce } from "@/lib/channel";
 import { canUploadReport } from "@/lib/perms";
+import { EDIT_ERRORS, editError, sameText } from "@/lib/edit-core";
 
 const nameOf = async (id: string | null | undefined) => (id ? ((await createAdminClient().from("profiles").select("name").eq("id", id).maybeSingle()).data?.name as string | undefined) ?? null : null);
 
@@ -186,17 +187,7 @@ async function saveNote(accountId: string, formData: FormData): Promise<string[]
   return notices.map((n) => byId.get(n.user_id)?.name ?? "someone");
 }
 
-/** Two texts are the same note text when they differ only in line endings (a form sends CRLF, a script may store LF). */
-const sameText = (a: string, b: string) => a.replace(/\r\n/g, "\n") === b.replace(/\r\n/g, "\n");
-
 export type EditResult = { ok: true; changed: boolean; notified: string[]; at: number } | { ok: false; error: string; at: number };
-
-const EDIT_ERRORS: [string, string][] = [
-  ["note_changed", "This was changed somewhere else (another tab?) since you started editing. Your text is still in the box: copy it, then Cancel to see the latest version."],
-  ["request_done", "This request is finished. Reopen it first, then you can edit it."],
-  ["empty", "Write something first: the text can't be empty."],
-  ["too_long", "That's too long for one note. Shorten it or split it into two."],
-];
 
 /**
  * Edits the text of the signed-in person's own note, request or private note (note_edit decides, in one
@@ -220,11 +211,11 @@ export async function editNote(accountId: string, noteId: string, _prev: EditRes
   const { data, error } = await supabase.rpc("note_edit", { p_note: noteId, p_from: from, p_body: body });
   let saved = false;
   if (error) {
-    const known = EDIT_ERRORS.find(([k]) => error.message.includes(k));
+    const known = editError(error.message);
     // changed in another tab, or finished by someone: refresh the page so Cancel shows the newest note (the open
     // box keeps what was typed)
-    if (known && (known[0] === "note_changed" || known[0] === "request_done")) revalidatePath(`/accounts/${accountId}`);
-    if (known) return { ok: false, error: known[1], at };
+    if (known?.refresh) revalidatePath(`/accounts/${accountId}`);
+    if (known) return { ok: false, error: known.text, at };
     if (error.code === "42501") return { ok: false, error: "Only the person who wrote this can edit it, on a client they can still open.", at };
     // the database may have saved it and only its reply was lost: look before saying it failed
     const { data: now } = await supabase.from("notes").select("body").eq("id", noteId).maybeSingle();
