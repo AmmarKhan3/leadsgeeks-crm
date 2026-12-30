@@ -223,7 +223,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
 
   async function FollowUpsTab({ a, stats }: { a: Account; stats: FuStats & { today: string } }) {
     const today = stats.today;
-    const [{ data: rows }, { data: prefs }] = await Promise.all([
+    const [{ data: rows, error: rowsError }, { data: prefs }] = await Promise.all([
       supabase.from("follow_ups").select("id, channel, contact_on, summary, author, created_at, edited_at, removed_at, author_p:profiles!follow_ups_author_fkey(name, role), remover:profiles!follow_ups_removed_by_fkey(name)").eq("account_id", a.id).order("contact_on", { ascending: false }).order("created_at", { ascending: false }),
       supabase.from("profiles").select("notify_prefs").eq("id", me.id).maybeSingle(),
     ]);
@@ -267,11 +267,14 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
             )}
           </div>
         </div>
-        <div className="fu-log">
-          <FollowUpForm accountId={a.id} today={today} min={range.min} />
-        </div>
+        {/* if the history could not be read, no form either: logging the same contact again must not look needed */}
+        {rowsError ? null : (
+          <div className="fu-log">
+            <FollowUpForm accountId={a.id} today={today} min={range.min} />
+          </div>
+        )}
         <div className="card-b" style={{ paddingTop: 4, paddingBottom: 4 }}>
-          {all.length ? byMonth(all).map(([ym, list]) => {
+          {rowsError ? <p className="vault-err" role="alert" style={{ padding: "12px 0" }}>The follow-ups couldn&apos;t be loaded. Reload the page.</p> : all.length ? byMonth(all).map(([ym, list]) => {
             const n = list.filter((r) => !r.removed_at).length;
             return (
               <section key={ym} aria-label={monthName(ym)}>

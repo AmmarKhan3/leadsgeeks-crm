@@ -1,7 +1,7 @@
 // Follow-ups: the pure rule (followups-core.ts) and its lines in the daily reminders. Nothing is sent.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { byMonth, canFollowUp, countText, dateRange, followUpLine, followUpState, followUpWeekly, januarySpread, lastText, nextWorkday, type FuClient, type FuPerson, type FuStats } from "../src/lib/followups-core.ts";
+import { FU_PAGE, byMonth, canFollowUp, countText, dateRange, followUpLine, followUpState, followUpWeekly, januarySpread, lastText, nextWorkday, readFollowUpStats, type FuClient, type FuPerson, type FuStats, type FuStatsRow } from "../src/lib/followups-core.ts";
 import { digestFor, dueNow, type RInput, type RPerson } from "../src/lib/reminders-core.ts";
 
 const live = { approval: "approved", status: "Active" };
@@ -24,7 +24,7 @@ test("rolling 30 days including today, and its edges", () => {
   const s = days("2027-03-01", "2027-03-02", "2027-03-31");
   assert.equal(followUpState(live, s, today).count, 2);
   assert.equal(followUpState(live, s, "2027-04-01").count, 1); // 2 March drops out on 1 April
-  assert.equal(followUpState(live, days("2027-04-01"), today).count, 0); // a later day never counts
+  assert.equal(followUpState(live, days("2027-04-01"), today).count, 1); // a later-dated contact (another time zone) counts as today
 });
 
 test("several contacts on one day all count; more than 3 is shown as the real number", () => {
@@ -214,4 +214,52 @@ test("in the daily message: the CS owner's line, the admin's Monday line, and no
   assert.equal(digestFor(rp[0]!, "2027-03-13", input), null); // Saturday
   // without follow-up data (older callers) there is no line at all
   assert.equal(digestFor(rp[0]!, "2027-03-15", { ...input, followUps: undefined }), null);
+});
+
+test("a contact dated after the viewer's day (another time zone) counts as today, never '-1 days'", () => {
+  // an admin on Pakistan time logs a contact for 5 January while it is still 4 January in New York
+  const s = days("2027-01-05", "2027-01-02");
+  const x = followUpState(live, s, "2027-01-04");
+  assert.equal(x.quietDays, 0);
+  assert.equal(x.count, 2); // it counts in the 30 days
+  assert.equal(lastText(x), "Contacted today"); // the list
+  assert.equal(countText(x), "2 in 30 days");
+  assert.equal(x.reminderOn, false); // the tab's Reminder fact
+  // the reminder line: it never names such a client, and a quiet one next to it reads normally
+  const clients = [client("a", "Ahead", "cs"), client("q", "Quiet", "cs")];
+  const stats = new Map<string, FuStats>([["a", s], ["q", days("2026-12-20")]]);
+  const line = followUpLine(people[0]!, clients, stats, "2027-01-04")!;
+  assert.equal(line, "No contact in the last 10 days with 1 client: Quiet (15 days, 1 in 30 days so far).");
+  assert.doesNotMatch(line, /-\d/);
+});
+
+const row = (i: number): FuStatsRow => ({ account_id: `c${i}`, last_on: "2027-03-01", recent: ["2027-03-01"], counts_from: "2027-01-04", first_reminder: "2027-01-04" });
+
+test("reminders read the follow-up numbers page by page, past 1,000 rows", async () => {
+  const all = Array.from({ length: 2350 }, (_, i) => row(i));
+  const asked: [number, number][] = [];
+  const m = await readFollowUpStats(async (from, to) => {
+    asked.push([from, to]);
+    return { data: all.slice(from, to + 1), error: null };
+  });
+  assert.equal(m?.size, 2350);
+  assert.deepEqual(asked, [[0, FU_PAGE - 1], [FU_PAGE, 2 * FU_PAGE - 1], [2 * FU_PAGE, 3 * FU_PAGE - 1]]);
+  // exactly 1,000 rows: one more (empty) page is asked for, nothing is lost
+  const k = await readFollowUpStats(async (from, to) => ({ data: all.slice(0, 1000).slice(from, to + 1), error: null }));
+  assert.equal(k?.size, 1000);
+});
+
+test("a failed read leaves follow-ups out: no false 'no contact' lines that day", async () => {
+  const codes: string[] = [];
+  const failSecond = await readFollowUpStats(async (from) => (from === 0 ? { data: Array.from({ length: FU_PAGE }, (_, i) => row(i)), error: null } : { data: null, error: { code: "57014", message: "canceling statement" } }), (c) => codes.push(c));
+  assert.equal(failSecond, undefined);
+  const thrown = await readFollowUpStats(async () => { throw new Error("network"); }, (c) => codes.push(c));
+  assert.equal(thrown, undefined);
+  const empty = await readFollowUpStats(async () => ({ data: null, error: null }), (c) => codes.push(c));
+  assert.equal(empty, undefined);
+  assert.deepEqual(codes, ["57014", "thrown", "no_data"]); // only a code is logged, never client data
+  // and the daily message then has no follow-up line
+  const rp: RPerson[] = people.map((p) => ({ ...p }));
+  const input: RInput = { people: rp, accounts: [{ id: "a", business: "Acme", status: "Active", approval: "approved", client_since: "2026-01-01", report_due_day: 5, cs_id: "cs", lead_id: "lead", backend: [] }], uploaded: new Set(["a:2027-02", "a:2027-01"]), access: [], countingFrom: "2027-01", sentOnce: new Set(), followUps: failSecond };
+  assert.equal(digestFor(rp[0]!, "2027-03-15", input), null);
 });

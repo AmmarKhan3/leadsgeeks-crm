@@ -73,12 +73,18 @@ export async function editFollowUp(accountId: string, id: string, _prev: FuResul
 }
 
 /** Admins only: marks a contact logged by mistake as removed. It is kept, and only admins still see it. */
-export async function removeFollowUp(accountId: string, id: string) {
-  await requireMember();
+// Returns its result rather than throwing: in production Next.js replaces a thrown error's text with a generic one.
+export async function removeFollowUp(accountId: string, id: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    await requireMember();
+  } catch {
+    return { ok: false, error: "Your session has ended. Sign in again." };
+  }
   const supabase = await createClient();
   const { error } = await supabase.rpc("follow_up_remove", { p_id: id });
-  if (error) throw new Error(error.code === "42501" ? "Only admins can remove a contact." : "It wasn't removed. Try again.");
+  if (error) return { ok: false, error: error.code === "42501" ? "Only admins can remove a contact." : "It wasn't removed. Try again." };
   revalidatePath(`/accounts/${accountId}`);
+  return { ok: true };
 }
 
 /** Earlier versions of a contact: the database shows them to its author and admins only. */

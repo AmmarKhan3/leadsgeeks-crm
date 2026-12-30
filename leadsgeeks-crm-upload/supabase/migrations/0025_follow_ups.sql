@@ -302,7 +302,7 @@ grant execute on function follow_up_remove(uuid) to authenticated;
 -- ---------------------------------------------------------------- 4. the numbers, for the list and the tab
 
 -- Per client the person may see follow-ups for (or only p_account): the latest contact (not removed), the days of
--- the contacts of the last 40 days up to their day (one entry per contact, so two on one day count twice), and the
+-- the contacts from 40 days before their day on (a later-dated one, logged from another time zone, included) (one entry per contact, so two on one day count twice), and the
 -- latest clock row. p_today null: the person's own day (follow_up_today), also returned.
 create or replace function follow_up_stats(p_today date default null, p_account uuid default null)
 returns table (account_id uuid, last_on date, recent date[], counts_from date, first_reminder date, today date)
@@ -312,7 +312,8 @@ language sql stable security definer set search_path = public, pg_temp as $$
   ids as (select x as id from follow_up_account_ids() x where p_account is null or x = p_account),
   f as (
     select f.account_id, max(f.contact_on) as last_on,
-      array_agg(f.contact_on order by f.contact_on desc) filter (where f.contact_on > t.d - 40 and f.contact_on <= t.d) as recent
+      -- no upper bound: a contact dated after this person's day (logged from another time zone) counts as today
+      array_agg(f.contact_on order by f.contact_on desc) filter (where f.contact_on > t.d - 40) as recent
     from follow_ups f, t
     where f.removed_at is null and f.account_id in (select id from ids)
     group by f.account_id
@@ -328,10 +329,23 @@ $$;
 revoke all on function follow_up_stats(date, uuid) from public, anon;
 grant execute on function follow_up_stats(date, uuid) to authenticated;
 
--- For the daily reminders (the server's own key only): the latest contact per client, never a summary.
-create or replace function follow_up_last_days() returns table (account_id uuid, last_on date)
+-- For the daily reminders (the server's own key only): one row per client with its latest contact, the days of its
+-- contacts from 45 days ago on (one entry per contact), and its latest clock row. Never a summary. One row per
+-- client keeps it far below the API's row limit however many contacts there are.
+create or replace function follow_up_reminder_stats() returns table (account_id uuid, last_on date, recent date[], counts_from date, first_reminder date)
 language sql stable security definer set search_path = public, pg_temp as $$
-  select f.account_id, max(f.contact_on) from follow_ups f where f.removed_at is null group by f.account_id
+  with f as (
+    select f.account_id, max(f.contact_on) as last_on,
+      array_agg(f.contact_on order by f.contact_on desc) filter (where f.contact_on > current_date - 45) as recent
+    from follow_ups f where f.removed_at is null group by f.account_id
+  ),
+  c as (
+    select distinct on (k.account_id) k.account_id, k.counts_from, k.first_reminder
+    from follow_up_clock k order by k.account_id, k.created_at desc, k.id desc
+  )
+  select a.id, f.last_on, coalesce(f.recent, '{}'), c.counts_from, c.first_reminder
+  from accounts a left join f on f.account_id = a.id left join c on c.account_id = a.id
+  order by a.id
 $$;
-revoke all on function follow_up_last_days() from public, anon, authenticated;
-grant execute on function follow_up_last_days() to service_role;
+revoke all on function follow_up_reminder_stats() from public, anon, authenticated;
+grant execute on function follow_up_reminder_stats() to service_role;

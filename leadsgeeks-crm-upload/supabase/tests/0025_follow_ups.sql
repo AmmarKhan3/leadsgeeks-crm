@@ -294,9 +294,29 @@ begin
   perform pg_temp.check((select count(distinct d) from spread where cs = '00000000-0000-4000-a000-000000000004') = 3, '3 clients: 3 different days');
 end $$;
 
--- the reminders' own function is for the server's key only
-select pg_temp.check(pg_temp.run('admin', 'select jsonb_build_object(''status'', count(*)::text) from follow_up_last_days()') like '%permission denied%', 'signed-in people cannot call follow_up_last_days');
-select pg_temp.check(pg_temp.run('anon', 'select jsonb_build_object(''status'', count(*)::text) from follow_up_last_days()') like '%permission denied%', 'signed out cannot call follow_up_last_days');
+-- the reminders' own function is for the server's key only, one row per client however many contacts
+select pg_temp.check(pg_temp.run('admin', 'select jsonb_build_object(''status'', count(*)::text) from follow_up_reminder_stats()') like '%permission denied%', 'signed-in people cannot call follow_up_reminder_stats');
+select pg_temp.check(pg_temp.run('anon', 'select jsonb_build_object(''status'', count(*)::text) from follow_up_reminder_stats()') like '%permission denied%', 'signed out cannot call follow_up_reminder_stats');
+-- 1,200 contacts on one client in the last 45 days (more than the API's 1,000-row limit as plain rows)
+insert into follow_ups (account_id, channel, contact_on, summary, author, request_key)
+select pg_temp.aid('L'), 'call', current_date - (g % 40), 'made-up bulk ' || g, (select v from ids where k = 'lead'), gen_random_uuid() from generate_series(1, 1200) g;
+do $$
+declare n int; rows int; total int; l uuid := pg_temp.aid('L'); fr date;
+begin
+  set local role service_role;
+  select count(*), sum(cardinality(recent)) filter (where account_id = l), max(first_reminder) filter (where account_id = l) into rows, n, fr from follow_up_reminder_stats();
+  reset role;
+  select count(*) into total from accounts;
+  perform pg_temp.check(rows = total, 'one row per client (' || rows || ' of ' || total || ')');
+  perform pg_temp.check(n = (select count(*) from follow_ups where account_id = pg_temp.aid('L') and removed_at is null and contact_on > current_date - 45), 'every recent contact of the busy client is in its row: ' || n);
+  perform pg_temp.check(n >= 1200, 'more than 1,000 contacts all counted');
+  perform pg_temp.check(fr is not null, 'its clock comes with it');
+  perform pg_temp.check(fr = (select first_reminder from follow_up_clock where account_id = l order by created_at desc, id desc limit 1), 'the latest clock row wins');
+end $$;
+-- a contact dated after the person's day (logged from another time zone) is in "recent"
+insert into follow_ups (account_id, channel, contact_on, summary, author, request_key)
+values (pg_temp.aid('A'), 'sms', pg_temp.today() + 1, 'made-up dated tomorrow', (select v from ids where k = 'admin'), gen_random_uuid());
+select pg_temp.check(pg_temp.run('admin', format('select jsonb_build_object(''status'', (select (%L::date = any (recent))::text from follow_up_stats(%L) where account_id = %L))', pg_temp.today() + 1, pg_temp.today(), pg_temp.aid('A'))) = 'true', 'a later-dated contact is counted');
 
 -- ---------------------------------------------------------------- 9. nothing reaches the Timeline or notifications
 select pg_temp.check((select count(*) from change_log) = (select c from logs_before), 'nothing written to change_log');

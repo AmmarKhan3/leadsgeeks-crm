@@ -209,10 +209,11 @@ export function RemoveFollowUp({ accountId, id, label }: { accountId: string; id
   const [asking, setAsking] = useState(false);
   const [busy, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
-  const yes = useRef<HTMLButtonElement>(null);
+  // the safe choice has the focus, as in "Discard your changes?": Enter twice never removes anything
+  const keep = useRef<HTMLButtonElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (asking) yes.current?.focus();
+    if (asking) keep.current?.focus();
   }, [asking]);
   if (!asking)
     return (
@@ -224,8 +225,18 @@ export function RemoveFollowUp({ accountId, id, label }: { accountId: string; id
   return (
     <span className="edit-ask small fu-ask" role="alertdialog" aria-label="Remove this contact?" onKeyDown={(e) => { if (e.key === "Escape") { setAsking(false); requestAnimationFrame(() => opener.current?.focus()); } }}>
       <span>Remove this contact? It stops counting, and only admins will still see it.</span>
-      <button type="button" ref={yes} className="btn sm primary danger-fill" disabled={busy} onClick={() => start(async () => { try { await removeFollowUp(accountId, id); } catch (e) { setError(e instanceof Error ? e.message : "It wasn't removed. Try again."); } setAsking(false); })}>{busy ? "Removing…" : "Remove"}</button>
-      <button type="button" className="btn sm" disabled={busy} onClick={() => { setAsking(false); requestAnimationFrame(() => opener.current?.focus()); }}>Keep</button>
+      <button type="button" className="btn sm primary danger-fill" disabled={busy} onClick={() => start(async () => {
+        let r: Awaited<ReturnType<typeof removeFollowUp>>;
+        try {
+          r = await removeFollowUp(accountId, id);
+        } catch {
+          r = { ok: false, error: "It wasn't removed. Try again." };
+        }
+        setError(r.ok ? null : r.error);
+        setAsking(false);
+        if (!r.ok) requestAnimationFrame(() => opener.current?.focus());
+      })}>{busy ? "Removing…" : "Remove"}</button>
+      <button type="button" ref={keep} className="btn sm" disabled={busy} onClick={() => { setAsking(false); requestAnimationFrame(() => opener.current?.focus()); }}>Keep</button>
     </span>
   );
 }

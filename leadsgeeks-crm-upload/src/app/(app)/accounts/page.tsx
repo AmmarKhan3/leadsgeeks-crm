@@ -67,7 +67,7 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
       groups: COUNTRIES.map(([c, n]) => ({ label: n, options: regionsOf(c).filter(([k]) => all.some((a) => a.state === k)).map(([k, name]) => [k, `${name} (${k})`, count((a) => a.state === k)] as [string, string, number]) })).filter((g) => g.options.length),
     },
     ...(extra ? [{ key: "fu", label: "Follow-ups", options: [["quiet", "No contact in 10 days", quietIds.length]] as [string, string, number][] }] : []),
-    ...(p.seesAll ? [{ key: "owner", label: "Owner", options: team.filter((u) => u.active && (u.role === "cs" || u.role === "backend")).map((u) => [u.id, `${u.name} (${ROLES[u.role].short})`, count((a) => a.cs_id === u.id || a.backend.some((b) => b.user_id === u.id))] as [string, string, number]) }] : []),
+    ...(p.seesAll ? [{ key: "owner", label: "Owner", options: team.filter((u) => u.active && (u.role === "cs" || u.role === "backend" || all.some((a) => a.cs_id === u.id))).map((u) => [u.id, `${u.name} (${ROLES[u.role].short})`, count((a) => a.cs_id === u.id || a.backend.some((b) => b.user_id === u.id))] as [string, string, number]) }] : []),
   ];
   const title = p.seesAll ? "All accounts" : me.role === "sales" ? "Closed accounts" : "My accounts";
 

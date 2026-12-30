@@ -80,7 +80,8 @@ export function followUpState(a: FuAccount, s: FuStats | undefined, today: strin
   const off = offReason(a);
   const lastOn = s?.last_on ?? null;
   const from = addDays(today, -(WINDOW_DAYS - 1));
-  const count = (s?.recent ?? []).filter((d) => d >= from && d <= today).length;
+  // a contact dated after this person's day (logged from another time zone) counts as today
+  const count = (s?.recent ?? []).filter((d) => d >= from).length;
   const countsFrom = s?.counts_from ?? FOLLOW_UP_START;
   const first = s?.first_reminder ?? maxDate(addDays(countsFrom, QUIET_DAYS), FOLLOW_UP_START)!;
   const due = maxDate(lastOn ? addDays(lastOn, QUIET_DAYS) : null, first)!;
@@ -90,7 +91,7 @@ export function followUpState(a: FuAccount, s: FuStats | undefined, today: strin
   const reminderOn = !off && today >= due;
   return {
     applies: !off, off, count, judged, under: !off && under, lastOn,
-    quietDays: lastOn ? daysBetween(lastOn, today) : null,
+    quietDays: lastOn ? Math.max(0, daysBetween(lastOn, today)) : null,
     remindFrom, reminderOn, tone: reminderOn ? (under ? "red" : "amber") : null,
   };
 }
@@ -178,6 +179,32 @@ export function januarySpread(clients: { id: string; business: string; cs_id: st
     sorted.forEach((c, i) => out.set(c.id, addDays(FOLLOW_UP_START, i % 5)));
   }
   return out;
+}
+
+export type FuStatsRow = FuStats & { account_id: string };
+export type FuPage = (from: number, to: number) => PromiseLike<{ data: FuStatsRow[] | null; error: { code?: string; message?: string } | null }>;
+export const FU_PAGE = 1000;
+
+/**
+ * Reads the reminders' follow-up numbers page by page (one row per client, follow_up_reminder_stats). If any page
+ * fails, the answer is undefined: that day's messages then carry no follow-up lines rather than wrong ones.
+ */
+export async function readFollowUpStats(page: FuPage, onError: (code: string) => void = () => {}): Promise<Map<string, FuStats> | undefined> {
+  const out = new Map<string, FuStats>();
+  for (let from = 0; ; from += FU_PAGE) {
+    let res;
+    try {
+      res = await page(from, from + FU_PAGE - 1);
+    } catch {
+      res = { data: null, error: { code: "thrown" } };
+    }
+    if (res.error || !res.data) {
+      onError(res.error?.code ?? "no_data");
+      return undefined;
+    }
+    for (const r of res.data) out.set(r.account_id, { last_on: r.last_on, recent: r.recent ?? [], counts_from: r.counts_from, first_reminder: r.first_reminder });
+    if (res.data.length < FU_PAGE) return out;
+  }
 }
 
 /** The days a contact may be dated: today and up to 7 days back, never ahead. */

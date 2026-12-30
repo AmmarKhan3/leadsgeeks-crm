@@ -3,7 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { itemLabel, waitingOnClient } from "@/lib/constants";
 import { sendSlackDMs } from "@/lib/slack";
 import type { RInput, RunDeps } from "@/lib/reminders-core";
-import type { FuStats } from "@/lib/followups-core";
+import { readFollowUpStats, type FuStatsRow } from "@/lib/followups-core";
 
 /** Whether an admin switched the daily reminders on (they ship off). */
 export async function remindersOn() {
@@ -14,24 +14,23 @@ export async function remindersOn() {
 /** Everything the reminders need, read with the server key (the cron job has no signed-in person). */
 export async function loadReminderInput(): Promise<RInput> {
   const admin = createAdminClient();
-  const since = new Date(Date.now() - 45 * 86400000).toISOString().slice(0, 10);
-  const [{ data: people }, { data: accounts }, { data: reports }, { data: access }, { data: start }, { data: once }, { data: fu }, { data: fuLast }, { data: clock }] = await Promise.all([
+  const [{ data: people }, { data: accounts }, { data: reports }, { data: access }, { data: start }, { data: once }] = await Promise.all([
     admin.from("profiles").select("id, name, role, active, notify_prefs"),
     admin.from("accounts").select("id, business, status, approval, client_since, report_due_day, cs_id, lead_id, backend:account_backend(user_id, specialty)"),
     admin.from("reports").select("account_id, month").gte("month", new Date(Date.now() - 100 * 86400000).toISOString().slice(0, 10)),
     admin.from("checklist_items").select("account_id, item_key, updated_at").eq("status", "requested"),
     admin.from("app_settings").select("value").eq("key", "counting_from").maybeSingle(),
     admin.from("reminder_log").select("key").eq("kind", "late"),
-    // follow-ups: the contacts of the last 45 days, the latest per client, and the clock (never the summaries)
-    admin.from("follow_ups").select("account_id, contact_on").is("removed_at", null).gte("contact_on", since),
-    admin.rpc("follow_up_last_days"),
-    admin.from("follow_up_clock").select("account_id, counts_from, first_reminder, created_at, id").order("created_at").order("id"),
   ]);
-  const followUps = new Map<string, FuStats>();
-  const fuOf = (id: string) => followUps.get(id) ?? (followUps.set(id, { last_on: null, recent: [], counts_from: null, first_reminder: null }), followUps.get(id)!);
-  for (const r of clock ?? []) Object.assign(fuOf(r.account_id), { counts_from: r.counts_from, first_reminder: r.first_reminder }); // the latest wins
-  for (const r of fu ?? []) fuOf(r.account_id).recent.push(r.contact_on);
-  for (const r of (fuLast as { account_id: string; last_on: string }[] | null) ?? []) fuOf(r.account_id).last_on = r.last_on;
+  // follow-ups: one row per client (latest contact, recent days, clock; never a summary), page by page. If the read
+  // fails, today's messages carry no follow-up lines rather than false "no contact" ones.
+  const followUps = await readFollowUpStats(
+    async (from, to) => {
+      const { data, error } = await admin.rpc("follow_up_reminder_stats").range(from, to);
+      return { data: data as FuStatsRow[] | null, error };
+    },
+    (code) => console.error(`reminders: follow-ups could not be read (${code}); sent without follow-up lines`),
+  );
   return {
     people: (people ?? []).map((p) => ({ id: p.id, name: p.name, role: p.role, active: p.active, remind_at: (p.notify_prefs as { remind_at?: unknown } | null)?.remind_at })),
     accounts: (accounts ?? []).map((a) => ({ ...a, client_since: a.client_since ?? "9999-12-31", backend: (a.backend as unknown as { user_id: string; specialty: string }[]) ?? [] })),
