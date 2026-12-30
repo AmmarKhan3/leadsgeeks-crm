@@ -10,6 +10,7 @@ import { CHECKLIST_ITEMS, neededItems, type CheckStatus } from "@/lib/constants"
 import { postCompanyChannel } from "@/lib/slack";
 import { announce, channelPostsNewAccounts } from "@/lib/channel";
 import { slackEscape } from "@/lib/notify-core";
+import { businessToday } from "@/lib/schedule";
 
 export async function createAccount(formData: FormData) {
   const supabase = await createClient();
@@ -40,7 +41,7 @@ export async function createAccount(formData: FormData) {
       hosted_by: s("hosted_by") || "us", hosted_by_name: s("hosted_by_name") || null,
       domain_by: s("domain_by") || "client", domain_by_name: s("domain_by_name") || null,
       services, service_other: s("service_other") || null, cs_id, lead_id, sales_id: s("sales_id") || null,
-      client_since: s("client_since") || new Date().toISOString().slice(0, 10),
+      client_since: s("client_since") || businessToday(),
       approval: approved ? "approved" : "pending", approval_requested_by: me.id, approval_requested_at: new Date().toISOString(),
       approval_decided_by: approved ? me.id : null, approval_decided_at: approved ? new Date().toISOString() : null, created_by: me.id,
     });

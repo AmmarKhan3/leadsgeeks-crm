@@ -25,8 +25,8 @@ function CodeField({ label, hint, backup }: { label: string; hint?: string; back
   );
 }
 
-/** "7:42 PM" in the person's own time zone. */
-const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+/** "7:42 PM CT": US Central, the company's time (the same on the server and in the browser). */
+const clock = (iso: string) => `${new Date(iso).toLocaleTimeString("en-US", { timeZone: "America/Chicago", hour: "numeric", minute: "2-digit" })} CT`;
 const Err = ({ text, retryAt }: { text?: string; retryAt?: string }) =>
   text ? <div className="banner bad"><Icon n="alert" /><div className="small">{text}{retryAt ? ` Try again after ${clock(retryAt)}.` : ""}</div></div> : null;
 

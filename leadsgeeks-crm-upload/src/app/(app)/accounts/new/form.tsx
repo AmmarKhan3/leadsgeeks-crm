@@ -7,6 +7,7 @@ import { Icon } from "@/components/icons";
 import { AddressFields } from "@/components/address-fields";
 import { BackendRows } from "@/app/(app)/accounts/[id]/widgets";
 import { createAccount } from "./actions";
+import { businessToday } from "@/lib/schedule";
 
 const HINTS: Record<string, Record<string, string>> = {
   built_by: { us: "We built or are building it", client: "DIY or in-house", agency: "Freelancer or previous agency" },
@@ -121,7 +122,7 @@ export function NewAccountForm({ me, team }: { me: Profile; team: Profile[] }) {
             {f("gbp_url", "Google Business Profile link", "url", "https://maps.google.com/…", true)}
             <div className="field">
               <label htmlFor="w-client_since">Client since</label>
-              <input type="date" id="w-client_since" name="client_since" defaultValue={new Date().toISOString().slice(0, 10)} />
+              <input type="date" id="w-client_since" name="client_since" defaultValue={businessToday()} />
             </div>
             <div className="span2 eyebrow" style={{ marginTop: 6 }}>Primary contact</div>
             <div className="field">

@@ -8,7 +8,7 @@ import { loadTimeline } from "./timeline-actions";
 import { Tagged } from "@/components/tagged";
 import type { TagPerson } from "@/lib/mentions-core";
 
-const TZ = "America/New_York";
+import { COMPANY_TZ as TZ } from "@/lib/schedule";
 const dayFmt = new Intl.DateTimeFormat("en-US", { timeZone: TZ, weekday: "short", month: "short", day: "numeric", year: "numeric" });
 const timeFmt = new Intl.DateTimeFormat("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" });
 const TONE: Record<string, string> = { Details: "info", Contacts: "info", Status: "accent", Access: "ok", Logins: "dark", Team: "warn", Approval: "bad", Reports: "muted", Account: "muted", Notes: "info" };

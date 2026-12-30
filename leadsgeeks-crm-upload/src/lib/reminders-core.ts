@@ -13,19 +13,22 @@
 import { followUpLine, followUpWeekly, quietClients, type FuStats } from "./followups-core.ts";
 import { DEFAULT_COUNTING_FROM, REPORT_STATUSES, cleanDueDay, dateIn, daysBetween, nextMonth, prevMonth } from "./schedule.ts";
 
-export const ZONES = ["Asia/Karachi", "America/New_York"] as const;
+// US Central first: the company's time and everyone's default. US Eastern and Pakistan time stay choices, so saved
+// settings stay valid.
+export const ZONES = ["America/Chicago", "America/New_York", "Asia/Karachi"] as const;
 export type Zone = (typeof ZONES)[number];
-export const ZONE_LABEL: Record<Zone, string> = { "Asia/Karachi": "Pakistan time", "America/New_York": "US Eastern" };
+export const ZONE_LABEL: Record<Zone, string> = { "America/Chicago": "US Central", "America/New_York": "US Eastern", "Asia/Karachi": "Pakistan time" };
 export const REMIND_HOURS = Array.from({ length: 15 }, (_, i) => i + 6); // 06:00 to 20:00
 export const ACCESS_WAIT_DAYS = 3;
 export const LONG_ONBOARDING_DAYS = 30;
 
 export type RemindAt = { hour: number; zone: Zone };
-/** Default: 12:00 Pakistan time for backend, 10:00 US Eastern for everyone else (CS, leads, admins). */
-export const defaultRemindAt = (role: string): RemindAt => (role === "backend" ? { hour: 12, zone: "Asia/Karachi" } : { hour: 10, zone: "America/New_York" });
-/** "12 Asia/Karachi" (stored in the person's notify_prefs.remind_at), else the default for their role. */
+/** Default: 10:00 US Central for every role. */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+export const defaultRemindAt = (_role: string): RemindAt => ({ hour: 10, zone: "America/Chicago" });
+/** "10 America/Chicago" (stored in the person's notify_prefs.remind_at), else the default. */
 export function remindAtOf(role: string, raw: unknown): RemindAt {
-  const m = typeof raw === "string" ? /^(\d{1,2}) (Asia\/Karachi|America\/New_York)$/.exec(raw) : null;
+  const m = typeof raw === "string" ? /^(\d{1,2}) (America\/Chicago|America\/New_York|Asia\/Karachi)$/.exec(raw) : null;
   const hour = m ? Number(m[1]) : NaN;
   return m && REMIND_HOURS.includes(hour) ? { hour, zone: m[2] as Zone } : defaultRemindAt(role);
 }
@@ -65,6 +68,8 @@ export type RInput = {
   sentOnce: Set<string>;
   /** follow-ups per client (absent: no follow-up lines) */
   followUps?: Map<string, FuStats>;
+  /** when each person's latest daily message went out (ISO), so a change of time zone never brings a second one */
+  lastDigest?: Map<string, string>;
 };
 export type Digest = { user_id: string; date: string; text: string; lines: string[]; onceKeys: string[]; accountId: string | null };
 
@@ -198,6 +203,10 @@ export async function runReminders(now: Date, i: RInput, deps: RunDeps) {
   for (const p of i.people) {
     const t = dueNow(p, now);
     if (!t.due) continue;
+    // one message per day: someone who moved to another time zone after today's message went out (where the new
+    // zone's day began before it) gets nothing more until their next day
+    const last = i.lastDigest?.get(p.id);
+    if (last && dateIn(t.at.zone, new Date(last)) === t.date) { res.already++; continue; }
     const d = digestFor(p, t.date, i);
     if (!d) { res.empty++; continue; }
     const key = `digest:${p.id}:${d.date}`;

@@ -2,7 +2,7 @@
 import { useActionState, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Icon } from "@/components/icons";
 import { Modal } from "@/components/modal";
-import { fmtEastern } from "@/lib/format";
+import { fmtCentral } from "@/lib/format";
 import { newlyTagged, toldBefore, type Tag, type TagPerson } from "@/lib/mentions-core";
 import { editNote, noteVersions, type EditResult } from "./actions";
 import { TagField, listNames } from "./tag-field";
@@ -277,7 +277,7 @@ export function EditedMark({ noteId, editedAt, canOpen, isPrivate, load }: {
   load?: () => Promise<VersionsResult>;
 }) {
   const [show, setShow] = useState(false);
-  const when = fmtEastern(editedAt);
+  const when = fmtCentral(editedAt);
   if (!canOpen) return <span className="edited faint small">· Edited <time dateTime={editedAt}>{when}</time></span>;
   return (
     <>
@@ -303,7 +303,7 @@ function Versions({ load, editedAt, isPrivate, onClose }: { load: () => Promise<
   }, []);
   return (
     <Modal title="Earlier versions" onClose={onClose}>
-      <p className="small muted" style={{ marginTop: 0 }}>Last edited {fmtEastern(editedAt)}. Newest first. {isPrivate ? "Only you can see these" : "Only the author and admins can see these"}, and nobody can change or remove them.</p>
+      <p className="small muted" style={{ marginTop: 0 }}>Last edited {fmtCentral(editedAt)}. Newest first. {isPrivate ? "Only you can see these" : "Only the author and admins can see these"}, and nobody can change or remove them.</p>
       {!state ? (
         <p className="small muted" role="status">Loading…</p>
       ) : !state.ok ? (
@@ -314,7 +314,7 @@ function Versions({ load, editedAt, isPrivate, onClose }: { load: () => Promise<
         <ol className="versions">
           {state.versions.map((v, i) => (
             <li key={i}>
-              <div className="small faint">{v.label ? <b>{v.label} · </b> : null}Written {fmtEastern(v.written_at)} · replaced {fmtEastern(v.replaced_at)}{v.by ? ` by ${v.by}` : ""}</div>
+              <div className="small faint">{v.label ? <b>{v.label} · </b> : null}Written {fmtCentral(v.written_at)} · replaced {fmtCentral(v.replaced_at)}{v.by ? ` by ${v.by}` : ""}</div>
               <p style={{ whiteSpace: "pre-wrap", margin: "4px 0 0" }}>{v.body}</p>
             </li>
           ))}

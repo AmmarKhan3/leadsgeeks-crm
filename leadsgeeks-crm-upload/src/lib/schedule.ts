@@ -39,8 +39,28 @@ export function dateIn(tz: string, at: Date = new Date()) {
   return `${p.year}-${p.month}-${p.day}`;
 }
 
-/** The working date the app uses on screen (US Eastern, where the CS team works). */
-export const businessToday = (at: Date = new Date()) => dateIn("America/New_York", at);
+/** The company's time zone: the whole team, backend included, works in US Central time. */
+export const COMPANY_TZ = "America/Chicago";
+
+/** The working date the app uses (US Central), whatever the server's or the browser's own time zone. */
+export const businessToday = (at: Date = new Date()) => dateIn(COMPANY_TZ, at);
+
+/** The working month (YYYY-MM, US Central). */
+export const businessMonth = (at: Date = new Date()) => businessToday(at).slice(0, 7);
+
+/** The months from this one back, newest first: ["2027-01", "2026-12", …] (n of them). */
+export function monthsBack(n: number, from: string = businessMonth()) {
+  const out = [from];
+  while (out.length < n) out.push(prevMonth(out[out.length - 1]!));
+  return out;
+}
+
+/** This month's payment due date (YYYY-MM-DD) for a billing day, the month's last day if the month is shorter. */
+export function billingDue(today: string, billingDay: number) {
+  const [y, m] = today.split("-").map(Number) as [number, number];
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return `${today.slice(0, 7)}-${String(Math.min(Math.max(1, billingDay), last)).padStart(2, "0")}`;
+}
 
 export type ReportState = {
   /** "none": not expected (not live, not billed, before its first full month, or before the clean start) */

@@ -2,6 +2,7 @@
 import { useRef, useState, useTransition } from "react";
 import { BACKEND_SPECIALTIES, BILLING_METHODS } from "@/lib/constants";
 import { monthLabel, thisMonth, lastMonth, fmtDate } from "@/lib/format";
+import { businessToday, monthsBack } from "@/lib/schedule";
 import type { Profile } from "@/lib/supabase/server";
 import { Icon } from "@/components/icons";
 import { Modal, ModalForm } from "@/components/modal";
@@ -238,16 +239,8 @@ function ReportUploadModal({ accountId, csName, months, initialMonth, onFile, fi
   );
 }
 
-const lastMonths = (n = 6) => {
-  const months: string[] = [];
-  for (let i = 0; i < n; i++) {
-    const d = new Date();
-    d.setDate(1);
-    d.setMonth(d.getMonth() - 1 - i);
-    months.push(d.toISOString().slice(0, 7));
-  }
-  return months;
-};
+// the n months before the working month (US Central), newest first
+const lastMonths = (n = 6) => monthsBack(n + 1).slice(1);
 
 export function UploadReportButton({ accountId, csName, missingMonth, onFile }: { accountId: string; csName?: string | null; missingMonth?: string | null; onFile: ReportOnFile[] }) {
   const [open, setOpen] = useState(false);
@@ -344,13 +337,7 @@ export function EditBillingButton({ accountId, billing, clientSince }: { account
 export function LogPaymentButton({ accountId, amount, method, paidMonths, primary, meName }: { accountId: string; amount: number; method: string; paidMonths: string[]; primary?: boolean; meName: string }) {
   const [open, setOpen] = useState(false);
   const [busy, start] = useTransition();
-  const months: string[] = [];
-  for (let i = 0; i < 6; i++) {
-    const d = new Date();
-    d.setDate(1);
-    d.setMonth(d.getMonth() - i);
-    months.push(d.toISOString().slice(0, 7));
-  }
+  const months = monthsBack(6);
   const firstOpen = [...months].reverse().find((m) => !paidMonths.includes(m)) ?? thisMonth();
   return (
     <>
@@ -374,7 +361,7 @@ export function LogPaymentButton({ accountId, amount, method, paidMonths, primar
             </div>
             <div className="field">
               <label htmlFor="m-pdate">Date received</label>
-              <input type="date" id="m-pdate" name="collected_on" defaultValue={new Date().toISOString().slice(0, 10)} />
+              <input type="date" id="m-pdate" name="collected_on" defaultValue={businessToday()} />
             </div>
             <div className="field">
               <label htmlFor="m-pmethod">Method</label>
@@ -427,7 +414,7 @@ export function AddUpsellButton({ accountId }: { accountId: string }) {
             </div>
             <div className="field">
               <label htmlFor="m-udate">Date sold</label>
-              <input type="date" id="m-udate" name="sold_on" defaultValue={new Date().toISOString().slice(0, 10)} />
+              <input type="date" id="m-udate" name="sold_on" defaultValue={businessToday()} />
             </div>
           </div>
         </ModalForm>

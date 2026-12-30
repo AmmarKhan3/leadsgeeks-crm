@@ -43,8 +43,8 @@ begin
   if not coalesce(ok, false) then raise exception 'FAILED: %', what; end if;
 end $$;
 grant execute on function pg_temp.check(boolean, text) to authenticated, anon;
--- the made-up people's own day (US Eastern, the default)
-create function pg_temp.today() returns date language sql as $$ select (now() at time zone 'America/New_York')::date $$;
+-- the made-up people's own day (US Central, the default since 0026; US Eastern under 0025 alone)
+create function pg_temp.today() returns date language sql as $$ select (now() at time zone case when exists (select 1 from pg_proc where proname = 'company_day') then 'America/Chicago' else 'America/New_York' end)::date $$;
 grant execute on function pg_temp.today() to authenticated, anon;
 create function pg_temp.aid(k text) returns uuid language sql as $$ select id from acc where acc.k = $1 $$;
 grant execute on function pg_temp.aid(text) to authenticated, anon;
@@ -147,7 +147,7 @@ end $$;
 update profiles set notify_prefs = coalesce(notify_prefs, '{}'::jsonb) || '{"remind_at":"12 Asia/Karachi"}' where id = (select v from ids where k = 'cs');
 select pg_temp.check(pg_temp.run('cs', 'select jsonb_build_object(''status'', follow_up_today()::text)') = ((now() at time zone 'Asia/Karachi')::date)::text, 'today follows the person''s time zone');
 update profiles set notify_prefs = notify_prefs - 'remind_at' where id = (select v from ids where k = 'cs');
-select pg_temp.check(pg_temp.run('cs', 'select jsonb_build_object(''status'', follow_up_today()::text)') = ((now() at time zone 'America/New_York')::date)::text, 'US Eastern by default');
+select pg_temp.check(pg_temp.run('cs', 'select jsonb_build_object(''status'', follow_up_today()::text)') = pg_temp.today()::text, 'the default zone');
 
 -- ---------------------------------------------------------------- 3. reading
 do $$
@@ -269,8 +269,8 @@ begin
   perform pg_temp.check((select count(*) from follow_up_clock) = c, 'going on hold adds nothing');
   update accounts set status = 'Active' where id = pg_temp.aid('L');
   perform pg_temp.check((select count(*) from follow_up_clock) = c + 1, 'coming back adds a row');
-  perform pg_temp.check((select reason = 'resumed' and counts_from = greatest((now() at time zone 'America/New_York')::date, date '2027-01-04')
-    and first_reminder = greatest((now() at time zone 'America/New_York')::date + 10, date '2027-01-04')
+  perform pg_temp.check((select reason = 'resumed' and counts_from = greatest(pg_temp.today(), date '2027-01-04')
+    and first_reminder = greatest(pg_temp.today() + 10, date '2027-01-04')
     from follow_up_clock where account_id = pg_temp.aid('L') order by created_at desc, id desc limit 1), 'resumed: the 10 days start again');
   update accounts set status = 'Past due' where id = pg_temp.aid('L');
   perform pg_temp.check((select count(*) from follow_up_clock) = c + 1, 'Active to Past due adds nothing');

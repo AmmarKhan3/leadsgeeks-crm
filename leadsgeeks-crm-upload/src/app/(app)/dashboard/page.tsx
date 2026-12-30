@@ -79,11 +79,11 @@ export default async function DashboardPage() {
   // start both loads now; the sections below wait only for what they show
   void loadCore(me);
   void loadSide();
-  const today = new Date();
+  const today = businessToday(); // the working date, US Central
   return (
     <>
       <PageTitle title="Dashboard" />
-      <PageHead eyebrow={`${MONTHS_LONG[today.getMonth()]} ${today.getDate()}, ${today.getFullYear()}`} title={`Welcome back, ${firstName(me.name)}`}>
+      <PageHead eyebrow={`${MONTHS_LONG[Number(today.slice(5, 7)) - 1]} ${Number(today.slice(8, 10))}, ${today.slice(0, 4)}`} title={`Welcome back, ${firstName(me.name)}`}>
         {p.create ? (
           <Link className="btn primary" href="/accounts/new">
             <Icon n="plus" /> New account

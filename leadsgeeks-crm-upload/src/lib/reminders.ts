@@ -22,6 +22,10 @@ export async function loadReminderInput(): Promise<RInput> {
     admin.from("app_settings").select("value").eq("key", "counting_from").maybeSingle(),
     admin.from("reminder_log").select("key").eq("kind", "late"),
   ]);
+  // each person's latest daily message of the last 3 days (one row per person per day, so a few dozen rows)
+  const { data: digests } = await admin.from("reminder_log").select("user_id, created_at").eq("kind", "digest").gte("created_at", new Date(Date.now() - 3 * 86400000).toISOString());
+  const lastDigest = new Map<string, string>();
+  for (const r of digests ?? []) if (!lastDigest.has(r.user_id) || r.created_at > lastDigest.get(r.user_id)!) lastDigest.set(r.user_id, r.created_at);
   // follow-ups: one row per client (latest contact, recent days, clock; never a summary), page by page. If the read
   // fails, today's messages carry no follow-up lines rather than false "no contact" ones.
   const followUps = await readFollowUpStats(
@@ -40,6 +44,7 @@ export async function loadReminderInput(): Promise<RInput> {
     countingFrom: typeof start?.value === "string" ? start.value : undefined,
     sentOnce: new Set((once ?? []).map((o) => o.key as string)),
     followUps,
+    lastDigest,
   };
 }
 

@@ -114,14 +114,16 @@ test("removed contacts do not count (the database leaves them out of last_on and
 });
 
 test("time zones around midnight: the same contact, judged on each person's own day", () => {
-  // 01:30 UTC on Thu 11 Feb 2027 is Wed 10 Feb in New York and Thu 11 Feb in Karachi
+  // 01:30 UTC on Thu 11 Feb 2027 is Wed 10 Feb in Chicago (the default) and Thu 11 Feb in Karachi (a saved choice)
   const at = new Date("2027-02-11T01:30:00Z");
-  const ny = dueNow({ id: "a", name: "A", role: "cs", active: true }, at).date;
-  const pk = dueNow({ id: "b", name: "B", role: "backend", active: true }, at).date;
-  assert.equal(ny, "2027-02-10");
+  const ct = dueNow({ id: "a", name: "A", role: "cs", active: true }, at).date;
+  const backendDefault = dueNow({ id: "c", name: "C", role: "backend", active: true }, at).date;
+  const pk = dueNow({ id: "b", name: "B", role: "backend", active: true, remind_at: "12 Asia/Karachi" }, at).date;
+  assert.equal(ct, "2027-02-10");
+  assert.equal(backendDefault, "2027-02-10"); // backend is on US Central by default too
   assert.equal(pk, "2027-02-11");
   const s = days("2027-02-01");
-  assert.equal(followUpState(live, s, ny).reminderOn, false); // 9 days in New York
+  assert.equal(followUpState(live, s, ct).reminderOn, false); // 9 days in Chicago
   assert.equal(followUpState(live, s, pk).reminderOn, true); // 10 days in Karachi
 });
 

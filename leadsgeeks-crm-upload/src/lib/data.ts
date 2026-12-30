@@ -1,7 +1,7 @@
 import { cache } from "react";
 import { createClient, type Profile } from "@/lib/supabase/server";
 import { BILLABLE_STATUSES, STATUSES, accessRollup, type AccountStatus, type CheckStatus } from "@/lib/constants";
-import { DEFAULT_COUNTING_FROM, businessToday, prevMonth, paymentsCount, reportState, type ReportState } from "@/lib/schedule";
+import { DEFAULT_COUNTING_FROM, billingDue, businessToday, daysBetween, prevMonth, paymentsCount, reportState, type ReportState } from "@/lib/schedule";
 import { regionSearch } from "@/lib/address";
 
 export type AccountRow = {
@@ -138,7 +138,6 @@ export function computeExtras(accounts: Pick<AccountRow, "id" | "status" | "appr
   const tm = todayStr.slice(0, 7);
   const checks = groupBy(d.checks), reports = groupBy(d.reports), upsells = groupBy(d.upsells), payments = groupBy(d.payments);
   const billing = new Map(d.billing.map((b) => [b.account_id, b]));
-  const today = new Date();
   for (const a of accounts) {
     // setup items (the AI chatbot among them) count only once set up; see accessRollup
     const { have, total, requested, pending } = accessRollup(checks.get(a.id) ?? []);
@@ -158,9 +157,10 @@ export function computeExtras(accounts: Pick<AccountRow, "id" | "status" | "appr
       const paid = (payments.get(a.id) ?? []).find((p) => p.month.startsWith(tm));
       if (paid) pay = { state: "paid", date: paid.collected_on };
       else {
-        const due = new Date(today.getFullYear(), today.getMonth(), b.billing_day);
-        const days = Math.round((due.getTime() - new Date(today.toDateString()).getTime()) / 86400000);
-        pay = days >= 0 ? { state: "due", days, date: due.toISOString().slice(0, 10) } : { state: "overdue", days: -days, date: due.toISOString().slice(0, 10) };
+        // this month's due day, counted on the working date (US Central)
+        const due = billingDue(todayStr, b.billing_day);
+        const days = daysBetween(todayStr, due);
+        pay = days >= 0 ? { state: "due", days, date: due } : { state: "overdue", days: -days, date: due };
       }
     }
     out.set(a.id, { access, lastReport: rep?.month ?? null, report, missingReport, mrr, billingDay: b?.billing_day ?? null, method: b?.method ?? null, pay });

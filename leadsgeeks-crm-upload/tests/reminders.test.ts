@@ -74,26 +74,80 @@ test("the 28th, month and year ends, weekends", () => {
   assert.match(lines("seo", "2027-03-01", sun).join(), /1 day late/);
 });
 
-test("time of day and daylight saving in both zones; Monday to Friday where the person is", () => {
-  const seo = people[0]!;
-  assert.deepEqual(remindAtOf("backend", undefined), { hour: 12, zone: "Asia/Karachi" });
-  assert.deepEqual(remindAtOf("cs", undefined), { hour: 10, zone: "America/New_York" });
-  assert.deepEqual(remindAtOf("cs", "15 Asia/Karachi"), { hour: 15, zone: "Asia/Karachi" });
-  assert.deepEqual(remindAtOf("cs", "25 Asia/Karachi"), { hour: 10, zone: "America/New_York" });
-  // Karachi has no daylight saving: 12:00 PKT = 07:00 UTC all year
-  assert.equal(dueNow(seo, new Date("2027-01-05T06:59:00Z")).due, false);
-  assert.equal(dueNow(seo, new Date("2027-01-05T07:00:00Z")).due, true);
-  assert.equal(dueNow(seo, new Date("2027-07-06T07:00:00Z")).due, true);
+test("default 10:00 US Central for every role; saved Eastern and Pakistan settings still work", () => {
+  for (const role of ["backend", "cs", "lead", "admin", "sales"]) assert.deepEqual(remindAtOf(role, undefined), { hour: 10, zone: "America/Chicago" });
+  assert.deepEqual(remindAtOf("cs", "10 America/New_York"), { hour: 10, zone: "America/New_York" }); // the team lead's saved value
+  assert.deepEqual(remindAtOf("backend", "12 Asia/Karachi"), { hour: 12, zone: "Asia/Karachi" });
+  assert.deepEqual(remindAtOf("cs", "9 America/Chicago"), { hour: 9, zone: "America/Chicago" });
+  assert.deepEqual(remindAtOf("cs", "25 Asia/Karachi"), { hour: 10, zone: "America/Chicago" }); // invalid: the default
+  assert.deepEqual(remindAtOf("cs", "10 Europe/London"), { hour: 10, zone: "America/Chicago" });
+  // Chicago: 10:00 CST = 16:00 UTC in winter. Nobody on the default is due at 9:59, everyone at 10:00.
+  for (const p of people.filter((x) => x.active)) {
+    assert.equal(dueNow(p, new Date("2027-01-05T15:59:00Z")).due, false, `${p.id} at 9:59 CT`);
+    assert.equal(dueNow(p, new Date("2027-01-05T16:00:00Z")).due, true, `${p.id} at 10:00 CT`);
+  }
+  assert.equal(dueNow(people[5]!, new Date("2027-01-05T16:00:00Z")).due, false); // deactivated: never
+  // Friday 1 January 2027, the first large batch: a working day, 10:00 CT
+  assert.equal(dueNow(people[2]!, new Date("2027-01-01T15:59:00Z")).due, false);
+  assert.equal(dueNow(people[2]!, new Date("2027-01-01T16:00:00Z")).due, true);
+  assert.equal(dueNow(people[2]!, new Date("2027-01-01T16:00:00Z")).date, "2027-01-01");
+  // saved Pakistan time: 12:00 PKT = 07:00 UTC all year (no daylight saving); saved Eastern: 10:00 ET = 15:00 UTC in winter
+  const pk = { ...people[0]!, remind_at: "12 Asia/Karachi" };
+  assert.equal(dueNow(pk, new Date("2027-01-05T06:59:00Z")).due, false);
+  assert.equal(dueNow(pk, new Date("2027-01-05T07:00:00Z")).due, true);
+  assert.equal(dueNow(pk, new Date("2027-07-06T07:00:00Z")).due, true);
+  const et = { ...people[3]!, remind_at: "10 America/New_York" };
+  assert.equal(dueNow(et, new Date("2027-01-05T14:59:00Z")).due, false);
+  assert.equal(dueNow(et, new Date("2027-01-05T15:00:00Z")).due, true);
+  // late Friday in Chicago is already Saturday in Karachi: no message there
+  assert.equal(dueNow(pk, new Date("2027-01-08T20:00:00Z")).date, "2027-01-09");
+  assert.equal(dueNow(pk, new Date("2027-01-08T20:00:00Z")).due, false);
+});
+
+test("daylight saving in Chicago: 10:00 CT is 16:00 UTC in winter and 15:00 UTC in summer, on the change days too", () => {
   const cs = people[2]!;
-  // New York: 10:00 = 15:00 UTC in winter (EST), 14:00 UTC in summer (EDT); the switch days too
-  assert.equal(dueNow(cs, new Date("2027-01-05T14:30:00Z")).due, false);
-  assert.equal(dueNow(cs, new Date("2027-01-05T15:00:00Z")).due, true);
-  assert.equal(dueNow(cs, new Date("2027-07-06T14:00:00Z")).due, true);
-  assert.equal(dueNow(cs, new Date("2027-03-15T14:00:00Z")).due, true); // Monday after the spring change
-  assert.equal(dueNow(cs, new Date("2027-11-08T14:30:00Z")).due, false); // Monday after the autumn change: still 9:30
-  // late Friday in New York is already Saturday in Karachi: no message there
-  assert.equal(dueNow(seo, new Date("2027-01-08T20:00:00Z")).date, "2027-01-09");
-  assert.equal(dueNow(seo, new Date("2027-01-08T20:00:00Z")).due, false);
+  // spring forward: Sunday 14 March 2027
+  assert.equal(dueNow(cs, new Date("2027-03-12T15:59:00Z")).due, false); // Fri before: CST
+  assert.equal(dueNow(cs, new Date("2027-03-12T16:00:00Z")).due, true);
+  assert.equal(dueNow(cs, new Date("2027-03-15T14:59:00Z")).due, false); // Mon after: CDT, 9:59
+  assert.equal(dueNow(cs, new Date("2027-03-15T15:00:00Z")).due, true); // 10:00 CDT
+  assert.equal(dueNow(cs, new Date("2027-07-06T15:00:00Z")).due, true);
+  // fall back: Sunday 7 November 2027
+  assert.equal(dueNow(cs, new Date("2027-11-05T15:00:00Z")).due, true); // Fri before: still CDT
+  assert.equal(dueNow(cs, new Date("2027-11-08T15:30:00Z")).due, false); // Mon after: CST, 9:30
+  assert.equal(dueNow(cs, new Date("2027-11-08T16:00:00Z")).due, true);
+  // the change nights themselves are weekends: no message
+  assert.equal(dueNow(cs, new Date("2027-03-14T16:00:00Z")).due, false);
+  assert.equal(dueNow(cs, new Date("2027-11-07T16:00:00Z")).due, false);
+});
+
+test("one message per person per day, also after a change of time zone the same day", async () => {
+  const p = { ...people[0]!, remind_at: "6 Asia/Karachi" };
+  const i = input({ people: [p] });
+  const claimed = new Set<string>();
+  const deps = { claim: async (k: string) => (claimed.has(k) ? false : (claimed.add(k), true)), release: async () => {}, bell: async () => {}, slack: async () => {} };
+  // 06:00 PKT Tue 5 Jan = 01:00 UTC = 19:00 CT Mon 4 Jan: the Pakistan message for Tue 5 Jan goes out
+  const sentAt = new Date("2027-01-05T01:00:00Z");
+  assert.equal((await runReminders(sentAt, i, deps)).sent, 1);
+  // they switch to US Central 10:00 straight after: in Chicago it is still Mon 4 Jan, past 10:00, and that day has
+  // no key yet; without the guard a second message would go out within the hour
+  const moved = { ...p, remind_at: "10 America/Chicago" };
+  const later = new Date("2027-01-05T02:07:00Z");
+  const again = await runReminders(later, input({ people: [moved], lastDigest: new Map([[p.id, sentAt.toISOString()]]) }), deps);
+  assert.deepEqual([again.sent, again.already], [0, 1]);
+  // Tue 5 Jan at 10:00 CT: Tuesday's message already went out (from Pakistan time), so nothing again
+  const tue = await runReminders(new Date("2027-01-05T16:00:00Z"), input({ people: [moved], lastDigest: new Map([[p.id, sentAt.toISOString()]]) }), deps);
+  assert.equal(tue.sent, 0);
+  // Wed 6 Jan at 10:00 CT: the next message
+  const wed = await runReminders(new Date("2027-01-06T16:00:00Z"), input({ people: [moved], lastDigest: new Map([[p.id, sentAt.toISOString()]]) }), deps);
+  assert.equal(wed.sent, 1);
+  // and the same day's run again never sends twice
+  const twice = await runReminders(new Date("2027-01-06T17:07:00Z"), input({ people: [moved], lastDigest: new Map([[p.id, new Date("2027-01-06T16:00:00Z").toISOString()]]) }), deps);
+  assert.equal(twice.sent, 0);
+  // the other way: Central at 10:00 CT Wed 6 Jan, then Pakistan time: Thursday's message comes at 12:00 PKT Thu 7 Jan
+  const back = { ...moved, remind_at: "12 Asia/Karachi" };
+  const thu = await runReminders(new Date("2027-01-07T07:00:00Z"), input({ people: [back], lastDigest: new Map([[p.id, new Date("2027-01-06T16:00:00Z").toISOString()]]) }), deps);
+  assert.equal(thu.sent, 1);
 });
 
 test("access waiting 3+ days goes to the CS owner; Monday summary to admins", () => {

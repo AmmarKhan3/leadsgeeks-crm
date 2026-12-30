@@ -16,7 +16,7 @@ import { vaultEnabled } from "@/lib/crypto";
 import { askStateFor, loginRequests, vaultLogins } from "@/lib/vault";
 import { LoginsView } from "../../logins/logins-view";
 import { getAccount, getChecklist, getCountingFrom, listTeam, ownerLabel, ord, type Account } from "@/lib/data";
-import { businessToday, ordinal, paymentsCount, prevMonth, reportState } from "@/lib/schedule";
+import { billingDue, businessToday, daysBetween, ordinal, paymentsCount, prevMonth, reportState } from "@/lib/schedule";
 import { ROLES, CHECKLIST_ITEMS, neededItems, accessRollup, serviceLabel, type Role, type CheckStatus } from "@/lib/constants";
 import { fmtDate, monthLabel, daysUntil } from "@/lib/format";
 import { Person, StatusPill, ApprovalChip, Pill, Empty, Avatar, TeamList, Tags, Stat, Banner } from "@/components/ui";
@@ -474,9 +474,10 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
     else if (b && billable && !paymentsCount(tm, countingFrom)) st = { state: "na", v: "—", d: `Payments count from ${monthLabel(countingFrom)}` };
     // payments count from the clean start; earlier months are never due or overdue
     else if (b && billable && paymentsCount(tm, countingFrom)) {
-      const due = new Date(new Date().getFullYear(), new Date().getMonth(), b.billing_day);
-      const days = Math.round((due.getTime() - new Date(new Date().toDateString()).getTime()) / 86400000);
-      st = days >= 0 ? { state: "due", v: days === 0 ? "Due today" : `Due in ${days} day${days === 1 ? "" : "s"}`, d: fmtDate(due), date: due.toISOString().slice(0, 10) } : { state: "overdue", v: `${-days} day${-days === 1 ? "" : "s"} overdue`, d: `Was due ${fmtDate(due)}`, alert: true, date: due.toISOString().slice(0, 10) };
+      // this month's due day, counted on the working date (US Central)
+      const due = billingDue(today, b.billing_day);
+      const days = daysBetween(today, due);
+      st = days >= 0 ? { state: "due", v: days === 0 ? "Due today" : `Due in ${days} day${days === 1 ? "" : "s"}`, d: fmtDate(due), date: due } : { state: "overdue", v: `${-days} day${-days === 1 ? "" : "s"} overdue`, d: `Was due ${fmtDate(due)}`, alert: true, date: due };
     }
     const total = (pays ?? []).reduce((s, p) => s + Number(p.amount), 0);
     const paidMonths = (pays ?? []).map((p) => p.month.slice(0, 7));
@@ -749,7 +750,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
       <div className="card">
         <div className="card-h">
           <h3>Timeline</h3>
-          <span className="muted small">Newest first · times in US Eastern · read-only</span>
+          <span className="muted small">Newest first · times in US Central · read-only</span>
         </div>
         <div className="filt" role="navigation" aria-label="Timeline filters">
           {TIMELINE_FILTERS.map(([k, l]) => (

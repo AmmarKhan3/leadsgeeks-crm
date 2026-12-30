@@ -8,6 +8,7 @@ import { createClient, getProfile } from "@/lib/supabase/server";
 import { CHECKLIST_ITEMS, INDUSTRIES, STATUSES, neededItems, normalizeService, type CheckStatus } from "@/lib/constants";
 import { ACCESS_COLS } from "@/lib/import-template";
 import { importAddress } from "@/lib/address";
+import { businessToday } from "@/lib/schedule";
 
 export type ImportResult = { created: string[]; skipped: { row: number; business: string; reason: string }[]; errors: { row: number; business: string; reason: string }[] };
 
@@ -73,7 +74,7 @@ export async function importClients(_prev: ImportResult | null, formData: FormDa
         built_by: owner(get(r, "Website built by *")), built_by_name: owner(get(r, "Website built by *")) === "agency" ? thirdParty : null,
         hosted_by: owner(get(r, "Website hosted by *")), hosted_by_name: owner(get(r, "Website hosted by *")) === "agency" ? thirdParty : null,
         domain_by: owner(get(r, "Domain held by *")), domain_by_name: owner(get(r, "Domain held by *")) === "agency" ? thirdParty : null,
-        services, cs_id, lead_id, sales_id, client_since: cellDate(r[col("Client since (date) *")]) ?? new Date().toISOString().slice(0, 10),
+        services, cs_id, lead_id, sales_id, client_since: cellDate(r[col("Client since (date) *")]) ?? businessToday(),
         approval: "approved", approval_requested_by: me.id, approval_requested_at: new Date().toISOString(), approval_decided_by: me.id, approval_decided_at: new Date().toISOString(), created_by: me.id,
       });
       if (error) throw new Error(error.message);

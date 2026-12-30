@@ -6,6 +6,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { CHECK_ORDER, CHECK_STATUS, chatbotState, chatbotStore, checkLabel, isChatbotState, itemLabel, type ChatbotState, type CheckStatus } from "@/lib/constants";
 import { canSeeAccount, leadToTell, planEditNotices, planNoteNotices, readTags, tagRecipients, toldBefore, type TagPerson } from "@/lib/mentions-core";
 import { fmtDate, monthLabel } from "@/lib/format";
+import { businessToday } from "@/lib/schedule";
 import { notify, requireMember, assignmentNotes } from "@/lib/session";
 import { cleanUrl } from "@/lib/urls";
 import { announce } from "@/lib/channel";
@@ -373,7 +374,7 @@ export async function markPaid(accountId: string, formData: FormData) {
   if (!me || !["admin", "cs"].includes(me.role)) throw new Error("Not allowed");
   const month = String(formData.get("month")) + "-01";
   const amount = Number(formData.get("amount") ?? 0);
-  const { error } = await supabase.from("payments").upsert({ account_id: accountId, month, amount, collected_by: me.id, collected_on: String(formData.get("collected_on") ?? "") || new Date().toISOString().slice(0, 10), note: String(formData.get("note") ?? "") || null });
+  const { error } = await supabase.from("payments").upsert({ account_id: accountId, month, amount, collected_by: me.id, collected_on: String(formData.get("collected_on") ?? "") || businessToday(), note: String(formData.get("note") ?? "") || null });
   if (error) throw new Error(error.message);
   revalidatePath(`/accounts/${accountId}`);
 }
@@ -396,7 +397,7 @@ export async function addUpsell(accountId: string, formData: FormData) {
   if (!me || !["admin", "cs"].includes(me.role)) throw new Error("Not allowed");
   const { error } = await supabase.from("upsells").insert({
     account_id: accountId, name: String(formData.get("name")), amount: Number(formData.get("amount") ?? 0),
-    recurring: formData.get("recurring") === "1", sold_on: String(formData.get("sold_on") ?? "") || new Date().toISOString().slice(0, 10), sold_by: me.id,
+    recurring: formData.get("recurring") === "1", sold_on: String(formData.get("sold_on") ?? "") || businessToday(), sold_by: me.id,
   });
   if (error) throw new Error(error.message);
   revalidatePath(`/accounts/${accountId}`);

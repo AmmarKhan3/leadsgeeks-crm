@@ -75,7 +75,8 @@ export function pageKey(url: string): string {
 }
 
 /** "3:40 PM" in the viewer's clock. */
-export const timeOfDay = (iso: string) => new Date(iso).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+/** "3:04 PM CT": a time of day in US Central, the company's time, wherever it renders. */
+export const timeOfDay = (iso: string) => `${new Date(iso).toLocaleTimeString("en-US", { timeZone: "America/Chicago", hour: "numeric", minute: "2-digit" })} CT`;
 
 // ---------------------------------------------------------------- spreadsheet upload
 
