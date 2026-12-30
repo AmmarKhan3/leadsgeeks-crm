@@ -96,6 +96,13 @@ test("prefill: from the last report's To to a month later, or today; else the la
   assert.deepEqual(prefillRange(null, "2026-12-30"), { from: "2026-11-01", to: "2026-11-30" });
   assert.deepEqual(prefillRange({ start: null, end: null }, "2027-03-02"), { from: "2027-02-01", to: "2027-02-28" });
   assert.deepEqual(prefillRange(null, "2027-01-03"), { from: "2026-12-01", to: "2026-12-31" });
+  // the latest report was saved by month, for the last full month: start the day after that month, up to today
+  assert.deepEqual(prefillRange({ month: "2026-11-01", start: null, end: null }, "2026-12-30"), { from: "2026-12-01", to: "2026-12-30" });
+  assert.deepEqual(prefillRange({ month: "2026-12-01", start: null, end: null }, "2027-01-01"), { from: "2027-01-01", to: "2027-01-01" }); // the first day of a month
+  // saved by month for an older month: the last full month, as before
+  assert.deepEqual(prefillRange({ month: "2026-10-01", start: null, end: null }, "2026-12-30"), { from: "2026-11-01", to: "2026-11-30" });
+  // with dates, on the first day of a month: from its To, up to today
+  assert.deepEqual(prefillRange({ month: "2026-11-01", start: "2026-11-01", end: "2026-11-30" }, "2026-12-01"), { from: "2026-11-30", to: "2026-12-01" });
   assert.equal(addMonth("2027-01-31"), "2027-02-28");
   assert.equal(addMonth("2027-12-15"), "2028-01-15");
   assert.deepEqual(monthRange("2026-11"), { from: "2026-11-01", to: "2026-11-30" });

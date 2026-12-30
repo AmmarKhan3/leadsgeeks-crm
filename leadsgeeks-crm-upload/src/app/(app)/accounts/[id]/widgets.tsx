@@ -199,7 +199,7 @@ function ReportUploadModal({ accountId, csName, rules, onFile, fixed, onClose }:
 }) {
   const latest = [...onFile].sort((a, b) => b.month.localeCompare(a.month))[0] ?? null;
   const r = useRange(
-    fixed ? (fixed.from && fixed.to ? { from: fixed.from, to: fixed.to } : monthRange(fixed.month)) : prefillRange(latest ? { start: latest.from, end: latest.to } : null, businessToday()),
+    fixed ? (fixed.from && fixed.to ? { from: fixed.from, to: fixed.to } : monthRange(fixed.month)) : prefillRange(latest ? { month: latest.month, start: latest.from, end: latest.to } : null, businessToday()),
     rules, onFile, fixed?.month ?? null,
   );
   const [busy, setBusy] = useState(false);
@@ -373,7 +373,7 @@ export function ReportRowActions({ accountId, csName, rules, onFile, report }: {
   const label = reportTitle(report);
   return (
     <>
-      <button type="button" className="btn sm ghost" onClick={() => setMode("dates")} aria-label={`Edit the dates of the ${label} report`}><Icon n="edit" /> Dates</button>
+      <button type="button" className="btn sm ghost" onClick={() => setMode("dates")} aria-label={`Edit the dates of the ${label} report`}><Icon n="edit" /> Edit dates</button>
       <button type="button" className="btn sm ghost" onClick={() => setMode("replace")} aria-label={`Replace the ${label} report`}><Icon n="refresh" /> Replace</button>
       <button type="button" className="btn sm ghost danger" onClick={() => { setErr(""); setMode("delete"); }} aria-label={`Delete the ${label} report`}><Icon n="trash" /> Delete</button>
       {mode === "dates" ? <ReportDatesModal accountId={accountId} rules={rules} onFile={onFile} report={report} onClose={() => setMode("")} /> : null}

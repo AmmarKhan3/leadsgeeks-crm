@@ -90,14 +90,16 @@ export const slotAllowed = (slot: string, pick: SlotPick) => pick.options.some((
 
 /**
  * The dates the form starts with. After a report with dates: from its last day to a month later (or today, if
- * that is earlier). Otherwise the last full calendar month.
+ * that is earlier). After a report saved by month for the last full calendar month: from the day after that month
+ * to today (so the form does not open on the month that already has its report). Otherwise the last full month.
  */
-export function prefillRange(latest: { start: string | null; end: string | null } | null, today: string): { from: string; to: string } {
+export function prefillRange(latest: { month?: string; start: string | null; end: string | null } | null, today: string): { from: string; to: string } {
   if (latest?.end && isDay(latest.end) && latest.end <= today) {
     const to = addMonth(latest.end);
     return { from: latest.end, to: to < today ? to : today };
   }
   const lm = prevMonth(today.slice(0, 7));
+  if (latest && !latest.start && latest.month?.slice(0, 7) === lm) return { from: `${today.slice(0, 7)}-01`, to: today };
   return { from: `${lm}-01`, to: `${lm}-${String(lastDay(lm)).padStart(2, "0")}` };
 }
 
