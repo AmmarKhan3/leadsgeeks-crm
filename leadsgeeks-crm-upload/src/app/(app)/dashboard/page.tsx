@@ -8,7 +8,7 @@ import { perms } from "@/lib/perms";
 import { listVisibleAccounts, loadExtras, computeExtras, listTeam } from "@/lib/data";
 import { Tagged, asTagPeople } from "@/components/tagged";
 import { businessToday, prevMonth } from "@/lib/schedule";
-import { firstName, fmtDate, monthLabel, daysUntil } from "@/lib/format";
+import { firstName, fmtDate, daysUntil } from "@/lib/format";
 import { attentionRows } from "@/lib/attention-core";
 import { attentionViewer, loginCounts, requestsForMe } from "@/lib/attention";
 import { Stat, Person, Empty, Pill, Avatar, TeamStack, ApprovalChip, PageHead } from "@/components/ui";
@@ -68,7 +68,7 @@ const derive = cache(async (me: Profile) => {
   const noBackend = p.reassign ? accounts.filter((a) => !a.backend.length && a.approval !== "rejected" && (p.manageUsers || a.lead_id === me.id)) : [];
   const forMe = requests ?? [];
   const forMeLate = forMe.filter((r) => r.due_on && daysUntil(r.due_on) < 0);
-  const attention = attentionRows(accounts, extras, viewer, forMe.length, monthLabel(lm));
+  const attention = attentionRows(accounts, extras, viewer, forMe.length);
 
   return { p, lm, tm, accounts, extras, nm, live, active, onboarding, queue, expected, received, missing, gapsAll, gapItems, overdue, dueSoon, mrr, noBackend, forMe, forMeLate, logins, attention };
 });
@@ -144,11 +144,11 @@ async function PasswordRequests() {
 }
 
 async function Stats({ me }: { me: Profile }) {
-  const { p, lm, accounts, active, onboarding, expected, received, missing, gapsAll, gapItems, forMe, forMeLate, overdue, dueSoon, mrr, noBackend, logins } = await derive(me);
+  const { p, accounts, active, onboarding, expected, received, missing, gapsAll, gapItems, forMe, forMeLate, overdue, dueSoon, mrr, noBackend, logins } = await derive(me);
   return (
       <div className="grid c5">
         <Stat label={p.seesAll ? "All accounts" : "My accounts"} value={accounts.length} detail={`${active} active · ${onboarding.length} onboarding`} href="/accounts" />
-        <Stat label={`${monthLabel(lm)} reports`} value={<>{received} <span className="of">of {expected.length}</span></>} detail={expected.length ? (missing.length ? <b style={{ color: "var(--bad)" }}>{missing.length} late</b> : "None late") : "None expected yet"} alert={!!missing.length} href={missing.length ? "/accounts?need=reports_late" : undefined} />
+        <Stat label="Reports due this month" value={<>{received} <span className="of">of {expected.length}</span></>} detail={expected.length ? (missing.length ? <b style={{ color: "var(--bad)" }}>{missing.length} late</b> : "None late") : "None expected yet"} alert={!!missing.length} href={missing.length ? "/accounts?need=reports_late" : undefined} />
         <Stat label="Access gaps" value={gapsAll.length} detail={`${gapItems} item${gapItems === 1 ? "" : "s"} still requested`} alert={!!gapsAll.length} href={gapsAll.length ? "/accounts?need=access_requested" : undefined} />
         {logins ? (
           <Stat label="Logins saved" value={logins.saved} detail={logins.toAdd ? `${logins.toAdd} still to add` : "None still to add"} href={logins.toAdd ? "/logins?tab=missing" : "/logins"} />

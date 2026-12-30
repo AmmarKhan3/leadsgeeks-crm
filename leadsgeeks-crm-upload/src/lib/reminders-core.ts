@@ -118,11 +118,12 @@ export function digestFor(p: RPerson, date: string, i: RInput): Digest | null {
   for (const r of reports) {
     if (reportOwner(r.account, active) !== p.id) continue;
     touched.add(r.account.id);
-    const what = `the ${monthName(r.covers)} report for ${r.account.business}`;
+    // a missing report has no dates yet: it is named by its due date
+    const what = `the report for ${r.account.business}`;
     if (r.late === null) {
       const left = daysBetween(date, r.due);
-      lines.push(left === 0 ? `Upload ${what}: due today.` : `Upload ${what}: due ${dayName(r.due)} (in ${plural(left, "day")}).`);
-    } else lines.push(`Upload ${what}: ${plural(r.late, "day")} late (was due ${dayName(r.due)}).`);
+      lines.push(left === 0 ? `Upload ${what}: due today (${dayName(r.due)}).` : `Upload ${what}: due ${dayName(r.due)} (in ${plural(left, "day")}).`);
+    } else lines.push(`Upload ${what}: due ${dayName(r.due)}, now ${plural(r.late, "day")} late.`);
   }
   for (const r of reports) {
     if (r.late === null) continue;
@@ -133,7 +134,7 @@ export function digestFor(p: RPerson, date: string, i: RInput): Digest | null {
     if (owner === p.id) continue; // already told above as the person who uploads it
     onceKeys.push(key);
     touched.add(r.account.id);
-    lines.push(`The ${monthName(r.covers)} report for ${r.account.business} is late (was due ${dayName(r.due)}). ${owner ? `${name(owner)} is reminded each working day.` : "No backend person is assigned to upload it."}`);
+    lines.push(`The report for ${r.account.business} due ${dayName(r.due)} is ${plural(r.late, "day")} late. ${owner ? `${name(owner)} is reminded each working day.` : "No backend person is assigned to upload it."}`);
   }
   const waiting = new Map<string, RAccess[]>();
   for (const x of i.access) {

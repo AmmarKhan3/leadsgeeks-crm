@@ -37,7 +37,7 @@ export type ChannelEvent =
   | { kind: "account_created"; who: string; business: string; pending: boolean }
   | { kind: "account_approved" | "account_rejected"; who: string; business: string }
   | { kind: "team_changed"; who: string; business: string; backend: string[] }
-  | { kind: "report_uploaded" | "report_replaced" | "report_deleted"; who: string; business: string; month: string }
+  | { kind: "report_uploaded" | "report_replaced" | "report_deleted"; who: string; business: string; month: string; /** the report's dates ("Nov 15 to Dec 15, 2026"), when it has them */ name?: string }
   | { kind: "status_changed"; who: string; business: string; from: string; to: string }
   | { kind: "request_sent"; who: string; business: string; to: string | null }
   | { kind: "request_done"; who: string; business: string; author: string | null }
@@ -69,11 +69,11 @@ export function channelLine(e: ChannelEvent): string | null {
     case "team_changed":
       return `:busts_in_silhouette: ${esc(e.who)} ${e.backend.length ? `set the backend team on ${b(e.business)}: ${e.backend.map(esc).join(", ")}` : `removed the backend team from ${b(e.business)}`}`;
     case "report_uploaded":
-      return `:bar_chart: ${esc(e.who)} uploaded the ${month(e.month)} report for ${b(e.business)}`;
+      return `:bar_chart: ${esc(e.who)} uploaded the ${e.name ? esc(e.name) : month(e.month)} report for ${b(e.business)}`;
     case "report_replaced":
-      return `:bar_chart: ${esc(e.who)} replaced the ${month(e.month)} report for ${b(e.business)}`;
+      return `:bar_chart: ${esc(e.who)} replaced the ${e.name ? esc(e.name) : month(e.month)} report for ${b(e.business)}`;
     case "report_deleted":
-      return `:wastebasket: ${esc(e.who)} deleted the ${month(e.month)} report for ${b(e.business)}`;
+      return `:wastebasket: ${esc(e.who)} deleted the ${e.name ? esc(e.name) : month(e.month)} report for ${b(e.business)}`;
     case "status_changed":
       if (BILLING_STATUSES.has(e.from) || BILLING_STATUSES.has(e.to) || e.from === e.to) return null;
       return `:arrows_counterclockwise: ${b(e.business)} is now ${esc(e.to)} (was ${esc(e.from)}), by ${esc(e.who)}`;

@@ -9,7 +9,7 @@ const record = (name: string) => async (fd?: unknown) => {
 export const createAccount = record("createAccount");
 export const reportUrl = record("reportUrl"), saveTeam = record("saveTeam"), saveBilling = record("saveBilling"), markPaid = record("markPaid");
 export const addUpsell = record("addUpsell"), startReportUpload = record("startReportUpload"), finishReportUpload = record("finishReportUpload");
-export const cancelReportUpload = record("cancelReportUpload"), deleteReport = record("deleteReport");
+export const cancelReportUpload = record("cancelReportUpload"), deleteReport = record("deleteReport"), setReportDates = record("setReportDates");
 export const createClient = () => ({});
 export default function Link({ href, children, ...rest }: { href: string; children: React.ReactNode }) {
   return <a href={href} {...rest}>{children}</a>;

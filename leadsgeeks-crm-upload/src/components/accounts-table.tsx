@@ -5,7 +5,6 @@ import { StatusPill, ApprovalChip, Person, TeamStack, Tags, Progress, Pill, Empt
 import { Money } from "./money";
 import { serviceLabel } from "@/lib/constants";
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /** The accounts table from the prototype: business, industry, status, CS owner, backend, services, access, last report, MRR. */
 /**
@@ -69,7 +68,7 @@ export function AccountsTable({ rows, extras, extra, compact, showMoney, emptyTi
                   </td>
                 )}
                 <td>{x ? <Progress have={x.access.have} total={x.access.total} /> : null}</td>
-                <td>{x?.missingReport ? <Pill tone="bad">Missing</Pill> : x?.lastReport ? <span className="nowrap">{MONTHS[Number(x.lastReport.slice(5, 7)) - 1]} {x.lastReport.slice(0, 4)}</span> : <span className="faint">—</span>}</td>
+                <td>{x?.missingReport ? <Pill tone="bad">Missing</Pill> : x?.lastReport ? <span className="nowrap">{x.lastReport}</span> : <span className="faint">—</span>}</td>
                 {extra ? (
                   <td>
                     {(() => {

@@ -98,12 +98,12 @@ export function filterKind<A extends AttentionAccount>(k: AttentionKind, rows: A
 export type AttentionRow = { kind: AttentionKind; count: number; label: string; text: string; tone: "bad" | "warn" | "info"; href: string };
 
 /** The short label and one line of explanation for a kind. */
-export function describe(k: AttentionKind, v: Pick<AttentionViewer, "manageUsers" | "reassign">, month: string): { label: string; text: string } {
+export function describe(k: AttentionKind, v: Pick<AttentionViewer, "manageUsers" | "reassign">): { label: string; text: string } {
   switch (k) {
     case "requests_for_me":
       return { label: "Requests for me", text: "Open requests a teammate assigned to you." };
     case "reports_late":
-      return { label: "Reports late", text: `${month} reports past their report day and not uploaded yet.` };
+      return { label: "Reports late", text: `Reports past their due date this month and not uploaded yet.` };
     case "access_requested":
       return { label: "Access still requested", text: "Checklist items asked of the client and not received yet." };
     case "logins_missing":
@@ -132,13 +132,13 @@ const TONE: Partial<Record<AttentionKind, "bad" | "info">> = { reports_late: "ba
 export const kindHref = (k: AttentionKind) => (k === "requests_for_me" ? "/requests" : `/accounts?need=${k}`);
 
 /** Every kind with something in it, in dashboard order (late reports first). Kinds this person may not use are left out. */
-export function attentionRows(rows: AttentionAccount[], extras: Map<string, AttentionExtras>, v: AttentionViewer, requestsForMe: number, month: string): AttentionRow[] {
+export function attentionRows(rows: AttentionAccount[], extras: Map<string, AttentionExtras>, v: AttentionViewer, requestsForMe: number): AttentionRow[] {
   const out: AttentionRow[] = [];
   for (const k of ATTENTION_KINDS) {
     if (!kindAllowed(k, v)) continue;
     const count = k === "requests_for_me" ? requestsForMe : filterKind(k, rows, extras, v).length;
     if (!count) continue;
-    out.push({ kind: k, count, ...describe(k, v, month), tone: TONE[k] ?? "warn", href: kindHref(k) });
+    out.push({ kind: k, count, ...describe(k, v), tone: TONE[k] ?? "warn", href: kindHref(k) });
   }
   return out;
 }

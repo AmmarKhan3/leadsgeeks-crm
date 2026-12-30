@@ -6,7 +6,8 @@ import { businessToday, monthsBack } from "@/lib/schedule";
 import type { Profile } from "@/lib/supabase/server";
 import { Icon } from "@/components/icons";
 import { Modal, ModalForm } from "@/components/modal";
-import { reportUrl, saveTeam, saveBilling, markPaid, addUpsell, startReportUpload, finishReportUpload, cancelReportUpload, deleteReport } from "./actions";
+import { reportUrl, saveTeam, saveBilling, markPaid, addUpsell, startReportUpload, finishReportUpload, cancelReportUpload, deleteReport, setReportDates } from "./actions";
+import { dayLabel, dueOfSlot, monthRange, pickSlot, prefillRange, rangeProblem, reportName, slotAllowed, type SlotPick } from "@/lib/report-range";
 import { createClient } from "@/lib/supabase/client";
 
 /** Reassign owners: the prototype's modal, saving through saveTeam. */
@@ -117,33 +118,104 @@ export function ReportLink({ path, name }: { path: string; name: string }) {
   );
 }
 
-export type ReportOnFile = { month: string; path: string; name: string };
+export type ReportOnFile = { month: string; path: string; name: string; from: string | null; to: string | null };
+
+/** The client's report settings the report windows need. */
+export type ReportRules = { reportDay: number; countingFrom: string };
+
+const reportTitle = (r: ReportOnFile) => reportName({ month: r.month, period_start: r.from, period_end: r.to });
 
 /**
- * Upload a report for a month, or replace one. The file goes to a new place first; the month switches to it only
- * after the server has checked it is a PDF, so cancelling, a failed upload or a wrong file leaves the old report as
- * it was. A month that already has a report says so, by file name, and asks to confirm before replacing it.
+ * "Report covers": From and To, then the due date they count for, which the person may move to the one before or
+ * after. `own` is the slot of the report being replaced or corrected (it counts as free).
  */
-function ReportUploadModal({ accountId, csName, months, initialMonth, onFile, fixed, onClose }: {
+function RangeFields({ from, to, setFrom, setTo, today, pick, slot, setSlot, onFile, busy, own, fixedSlot }: {
+  from: string; to: string; setFrom: (v: string) => void; setTo: (v: string) => void; today: string;
+  pick: SlotPick | null; slot: string | null; setSlot: (v: string | null) => void; onFile: ReportOnFile[]; busy: boolean; own: string | null;
+  /** replacing: the due date stays the report's own */
+  fixedSlot?: boolean;
+}) {
+  const [changing, setChanging] = useState(false);
+  const has = (s: string) => s !== own && onFile.some((r) => r.month === s);
+  const due = slot && pick ? pick.options.find((o) => o.slot === slot)?.due ?? null : null;
+  return (
+    <fieldset className="field" style={{ border: 0, padding: 0, margin: 0 }}>
+      <legend style={{ padding: 0, marginBottom: 6, fontWeight: 600 }}>Report covers</legend>
+      <div className="form-grid">
+        <div className="field">
+          <label htmlFor="m-from">From</label>
+          {/* the window opens with the first field focused, so it works from the keyboard */}
+          <input type="date" id="m-from" name="from" value={from} max={to || today} required disabled={busy} onChange={(e) => setFrom(e.target.value)} autoFocus />
+        </div>
+        <div className="field">
+          <label htmlFor="m-to">To</label>
+          <input type="date" id="m-to" name="to" value={to} min={from || undefined} max={today} required disabled={busy} onChange={(e) => setTo(e.target.value)} />
+        </div>
+      </div>
+      {pick && due ? (
+        <div className="row small" style={{ gap: 8, marginTop: 8, flexWrap: "wrap" }} id="m-counts">
+          <span>Counts as the report due <b>{dayLabel(due)}</b></span>
+          {fixedSlot ? null : changing ? (
+            <select aria-label="The due date this report counts for" value={slot ?? ""} disabled={busy} onChange={(e) => setSlot(e.target.value)} autoFocus>
+              {pick.options.map((o) => (
+                <option key={o.slot} value={o.slot}>Due {dayLabel(o.due)}{o.slot === pick.slot ? " (from the dates)" : ""}{has(o.slot) ? " (has a report)" : ""}</option>
+              ))}
+            </select>
+          ) : (
+            <button type="button" className="btn sm ghost" onClick={() => setChanging(true)} disabled={busy} aria-label={`Change the due date (now ${dayLabel(due)})`}>Change</button>
+          )}
+        </div>
+      ) : null}
+    </fieldset>
+  );
+}
+
+/** From, To and the slot they count for, with the checks the server makes again. */
+function useRange(initial: { from: string; to: string }, rules: ReportRules, onFile: ReportOnFile[], own: string | null) {
+  const today = businessToday();
+  const [from, setFrom] = useState(initial.from);
+  const [to, setTo] = useState(initial.to);
+  const [chosen, setChosen] = useState<string | null>(null);
+  const problem = rangeProblem(from, to, today);
+  const pick = problem ? null : pickSlot(to, rules.reportDay, rules.countingFrom, (s) => s !== own && onFile.some((r) => r.month === s));
+  // a due date picked by hand stays only while it is still one of the choices
+  const slot = pick ? (chosen && slotAllowed(chosen, pick) ? chosen : pick.slot) : null;
+  return { today, from, to, setFrom, setTo, problem, pick, slot, setSlot: setChosen };
+}
+
+/**
+ * Upload a report for a range of days, or replace one. The file goes to a new place first; the slot switches to it
+ * only after the server has checked it is a PDF, so cancelling, a failed upload or a wrong file leaves the old report
+ * as it was. A due date that already has a report says so, by file name and dates, and asks to confirm replacing it.
+ */
+function ReportUploadModal({ accountId, csName, rules, onFile, fixed, onClose }: {
   accountId: string;
   csName?: string | null;
-  months: string[];
-  initialMonth: string;
+  rules: ReportRules;
   onFile: ReportOnFile[];
-  /** replacing one row: the month cannot be changed */
-  fixed?: boolean;
+  /** replacing this report: its due date stays; its dates are filled in and can be changed */
+  fixed?: ReportOnFile;
   onClose: () => void;
 }) {
+  const latest = [...onFile].sort((a, b) => b.month.localeCompare(a.month))[0] ?? null;
+  const r = useRange(
+    fixed ? (fixed.from && fixed.to ? { from: fixed.from, to: fixed.to } : monthRange(fixed.month)) : prefillRange(latest ? { start: latest.from, end: latest.to } : null, businessToday()),
+    rules, onFile, fixed?.month ?? null,
+  );
   const [busy, setBusy] = useState(false);
   const [step, setStep] = useState("");
-  const [month, setMonth] = useState(initialMonth);
   const [file, setFile] = useState<File | null>(null);
   const [sure, setSure] = useState(false);
   const [err, setErr] = useState("");
   const cancelled = useRef(false);
   // once the server is checking and saving the file, the answer is awaited: cancelling then could not undo it
   const [committing, setCommitting] = useState(false);
-  const current = onFile.find((r) => r.month === month) ?? null;
+  const slot = fixed ? fixed.month : r.slot;
+  // replacing: the dates must still count for this report's own due date (or the one before or after)
+  const wrongSlot = fixed && r.pick && !slotAllowed(fixed.month, r.pick) ? r.pick : null;
+  const current = slot ? onFile.find((x) => x.month === slot) ?? null : null;
+  const [sureFor, setSureFor] = useState<string | null>(null);
+  const confirmed = sure && sureFor === current?.path;
   const close = () => {
     if (committing) return;
     cancelled.current = true;
@@ -153,36 +225,40 @@ function ReportUploadModal({ accountId, csName, months, initialMonth, onFile, fi
     e.preventDefault();
     if (busy) return;
     setErr("");
+    if (r.problem) return setErr(r.problem);
+    if (wrongSlot) return setErr(`These dates count for the report due ${dayLabel(wrongSlot.due)}. Use Edit dates to move a report to another due date.`);
+    if (!slot) return setErr("Enter both dates the report covers.");
     if (!file) return setErr("Choose a PDF.");
     if (file.type && file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) return setErr("Upload a PDF.");
     if (file.size > 25 * 1024 * 1024) return setErr("PDFs can be up to 25 MB.");
-    if (current && !sure) return setErr(`Tick the box to confirm you want to replace ${current.name}.`);
+    if (current && !confirmed) return setErr(`Tick the box to confirm you want to replace ${current.name}.`);
+    const still = current ? ` ${current.name} is still the report for ${reportTitle(current)}.` : "";
     cancelled.current = false;
     setBusy(true);
     try {
       setStep("Starting…");
-      const t = await startReportUpload(accountId, month);
+      const t = await startReportUpload(accountId, slot);
       if (!t.ok) return setErr(t.error);
       setStep("Uploading…");
       const { error } = await createClient().storage.from("reports").uploadToSignedUrl(t.path, t.token, file, { contentType: "application/pdf" });
       if (error || cancelled.current) {
-        await cancelReportUpload(accountId, month, t.path);
-        if (!cancelled.current) setErr(`The upload didn't finish${current ? `, so ${current.name} is still the report for ${monthLabel(month)}` : ""}. Check your connection and try again.`);
+        await cancelReportUpload(accountId, slot, t.path);
+        if (!cancelled.current) setErr(`The upload didn't finish.${still} Check your connection and try again.`);
         return;
       }
       setStep("Checking and saving the file…");
       setCommitting(true);
-      let r;
+      let res;
       try {
-        r = await finishReportUpload(accountId, month, t.path, file.name, current?.path ?? null);
+        res = await finishReportUpload(accountId, slot, t.path, file.name, current?.path ?? null, r.from, r.to);
       } catch {
         // the server may have saved it: don't claim either way
         return setErr("The answer didn't come back, so it isn't clear whether the new file was saved. Close this window and check the list before trying again.");
       }
-      if (!r.ok) return setErr(r.error);
+      if (!res.ok) return setErr(res.error);
       onClose();
     } catch {
-      setErr(`Something went wrong${current ? `; ${current.name} is still the report for ${monthLabel(month)}` : ""}. Try again.`);
+      setErr(`Something went wrong.${still} Try again.`);
     } finally {
       setBusy(false);
       setStep("");
@@ -190,27 +266,21 @@ function ReportUploadModal({ accountId, csName, months, initialMonth, onFile, fi
     }
   };
   const replacing = !!current;
+  const due = slot && r.pick ? dueOfSlot(slot, rules.reportDay) : null;
   return (
-    <Modal title={fixed ? `Replace the ${monthLabel(month)} report` : "Upload monthly report"} onClose={close} locked={committing}>
-      <form onSubmit={submit} className="stack" style={{ gap: 14 }} aria-busy={busy}>
+    <Modal title={fixed ? `Replace the ${reportTitle(fixed)} report` : "Upload monthly report"} onClose={close} locked={committing}>
+      <form onSubmit={submit} className="stack" style={{ gap: 14 }} aria-busy={busy} noValidate>
         {err ? <div className="banner bad" role="alert"><Icon n="alert" /><div className="small">{err}</div></div> : null}
-        {fixed ? null : (
-          <div className="field">
-            <label htmlFor="m-month">Report covers</label>
-            <select id="m-month" name="month" value={month} disabled={busy} onChange={(e) => { setMonth(e.target.value); setSure(false); }}>
-              {months.map((m) => (
-                <option key={m} value={m}>{monthLabel(m)}{onFile.some((r) => r.month === m) ? " (has a report)" : ""}</option>
-              ))}
-            </select>
-          </div>
-        )}
-        {current ? (
+        <RangeFields from={r.from} to={r.to} setFrom={r.setFrom} setTo={r.setTo} today={r.today} pick={wrongSlot ? null : r.pick} slot={slot} setSlot={r.setSlot} onFile={onFile} busy={busy} own={fixed?.month ?? null} fixedSlot={!!fixed} />
+        {r.problem && (r.from || r.to) ? <div className="small" style={{ color: "var(--bad)" }} id="m-range-problem">{r.problem}</div> : null}
+        {wrongSlot ? <div className="small" style={{ color: "var(--bad)" }} id="m-range-problem">These dates count for the report due {dayLabel(wrongSlot.due)}, not this one. Pick dates for this report, or use Edit dates to move it.</div> : null}
+        {current && due ? (
           <div className="banner warn" id="m-replace-note">
             <Icon n="alert" />
             <div className="small">
-              <b>{monthLabel(month)} already has a report: <span className="mono">{current.name}</span>.</b> Uploading replaces it. The old file is removed once the new one is checked; if anything goes wrong, the old one stays.
+              <b>The report due {dayLabel(due)} already has a file: <span className="mono">{current.name}</span> ({reportTitle(current)}).</b> Uploading replaces it. The old file is removed once the new one is checked; if anything goes wrong, the old one stays.
               <label className="check-line">
-                <input type="checkbox" checked={sure} onChange={(e) => setSure(e.target.checked)} disabled={busy} /> Replace <span className="mono">{current.name}</span>
+                <input type="checkbox" checked={confirmed} onChange={(e) => { setSure(e.target.checked); setSureFor(current.path); }} disabled={busy} /> Replace <span className="mono">{current.name}</span>
               </label>
             </div>
           </div>
@@ -230,7 +300,7 @@ function ReportUploadModal({ accountId, csName, months, initialMonth, onFile, fi
         <div className="modal-f" style={{ margin: "6px -20px -20px", borderTop: "1px solid var(--line)" }}>
           <span role="status" aria-live="polite" className="small muted" style={{ marginRight: "auto" }}>{step}</span>
           <button type="button" className="btn" onClick={close} disabled={committing} title={committing ? "Saving: wait for the answer" : undefined}>Cancel</button>
-          <button type="submit" className="btn primary" disabled={busy || (replacing && !sure)}>
+          <button type="submit" className="btn primary" disabled={busy || !!r.problem || !!wrongSlot || (replacing && !confirmed)}>
             <Icon n={replacing ? "refresh" : "upload"} /> {busy ? "Working…" : replacing ? "Replace report" : "Upload"}
           </button>
         </div>
@@ -239,33 +309,75 @@ function ReportUploadModal({ accountId, csName, months, initialMonth, onFile, fi
   );
 }
 
-// the n months before the working month (US Central), newest first
-const lastMonths = (n = 6) => monthsBack(n + 1).slice(1);
+/** Correct a report's dates without uploading it again. It never moves onto a due date that has a report. */
+function ReportDatesModal({ accountId, rules, onFile, report, onClose }: { accountId: string; rules: ReportRules; onFile: ReportOnFile[]; report: ReportOnFile; onClose: () => void }) {
+  const r = useRange(report.from && report.to ? { from: report.from, to: report.to } : monthRange(report.month), rules, onFile, report.month);
+  const [busy, start] = useTransition();
+  const [err, setErr] = useState("");
+  const other = r.slot && r.slot !== report.month ? onFile.find((x) => x.month === r.slot) ?? null : null;
+  const unchanged = r.from === report.from && r.to === report.to && r.slot === report.month;
+  const save = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (busy) return;
+    setErr("");
+    if (r.problem) return setErr(r.problem);
+    if (!r.slot) return;
+    if (other) return setErr(`The report due ${dayLabel(dueOfSlot(r.slot, rules.reportDay))} already has a file (${other.name}). Pick another due date, or replace or delete that report first.`);
+    const slot = r.slot;
+    start(async () => {
+      let res;
+      try {
+        res = await setReportDates(accountId, report.month, report.path, report.from, report.to, r.from, r.to, slot);
+      } catch {
+        return setErr("The answer didn't come back, so it isn't clear whether the dates were saved. Close this window and check the list.");
+      }
+      if (!res.ok) return setErr(res.error);
+      onClose();
+    });
+  };
+  return (
+    <Modal title={`Edit the dates of the ${reportTitle(report)} report`} onClose={() => !busy && onClose()} locked={busy}>
+      <form onSubmit={save} className="stack" style={{ gap: 14 }} aria-busy={busy} noValidate>
+        {err ? <div className="banner bad" role="alert"><Icon n="alert" /><div className="small">{err}</div></div> : null}
+        <p className="small muted" style={{ margin: 0 }}>For <span className="mono">{report.name}</span>. The file stays as it is.</p>
+        <RangeFields from={r.from} to={r.to} setFrom={r.setFrom} setTo={r.setTo} today={r.today} pick={r.pick} slot={r.slot} setSlot={r.setSlot} onFile={onFile} busy={busy} own={report.month} />
+        {r.problem && (r.from || r.to) ? <div className="small" style={{ color: "var(--bad)" }} id="m-range-problem">{r.problem}</div> : null}
+        {other ? <div className="banner warn" id="m-slot-taken"><Icon n="alert" /><div className="small">That due date already has a report: <span className="mono">{other.name}</span> ({reportTitle(other)}). Pick another due date, or replace or delete that report first.</div></div> : null}
+        <div className="modal-f" style={{ margin: "6px -20px -20px", borderTop: "1px solid var(--line)" }}>
+          <span role="status" aria-live="polite" className="small muted" style={{ marginRight: "auto" }}>{busy ? "Saving…" : ""}</span>
+          <button type="button" className="btn" onClick={onClose} disabled={busy}>Cancel</button>
+          <button type="submit" className="btn primary" disabled={busy || !!r.problem || !!other || unchanged}>{busy ? "Saving…" : "Save dates"}</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
 
-export function UploadReportButton({ accountId, csName, missingMonth, onFile }: { accountId: string; csName?: string | null; missingMonth?: string | null; onFile: ReportOnFile[] }) {
+export function UploadReportButton({ accountId, csName, rules, onFile }: { accountId: string; csName?: string | null; rules: ReportRules; onFile: ReportOnFile[] }) {
   const [open, setOpen] = useState(false);
-  const months = lastMonths();
   return (
     <>
       <button type="button" className="btn primary sm" onClick={() => setOpen(true)}>
         <Icon n="upload" /> Upload report
       </button>
-      {open ? <ReportUploadModal accountId={accountId} csName={csName} months={months} initialMonth={missingMonth ?? months[0]} onFile={onFile} onClose={() => setOpen(false)} /> : null}
+      {open ? <ReportUploadModal accountId={accountId} csName={csName} rules={rules} onFile={onFile} onClose={() => setOpen(false)} /> : null}
     </>
   );
 }
 
-/** Replace and Delete on one report row (for the people who may upload for this client). */
-export function ReportRowActions({ accountId, csName, report }: { accountId: string; csName?: string | null; report: ReportOnFile }) {
-  const [mode, setMode] = useState<"" | "replace" | "delete">("");
+/** Edit dates, Replace and Delete on one report row (for the people who may upload for this client). */
+export function ReportRowActions({ accountId, csName, rules, onFile, report }: { accountId: string; csName?: string | null; rules: ReportRules; onFile: ReportOnFile[]; report: ReportOnFile }) {
+  const [mode, setMode] = useState<"" | "dates" | "replace" | "delete">("");
   const [busy, start] = useTransition();
   const [err, setErr] = useState("");
-  const label = monthLabel(report.month);
+  const label = reportTitle(report);
   return (
     <>
+      <button type="button" className="btn sm ghost" onClick={() => setMode("dates")} aria-label={`Edit the dates of the ${label} report`}><Icon n="edit" /> Dates</button>
       <button type="button" className="btn sm ghost" onClick={() => setMode("replace")} aria-label={`Replace the ${label} report`}><Icon n="refresh" /> Replace</button>
       <button type="button" className="btn sm ghost danger" onClick={() => { setErr(""); setMode("delete"); }} aria-label={`Delete the ${label} report`}><Icon n="trash" /> Delete</button>
-      {mode === "replace" ? <ReportUploadModal accountId={accountId} csName={csName} months={[report.month]} initialMonth={report.month} onFile={[report]} fixed onClose={() => setMode("")} /> : null}
+      {mode === "dates" ? <ReportDatesModal accountId={accountId} rules={rules} onFile={onFile} report={report} onClose={() => setMode("")} /> : null}
+      {mode === "replace" ? <ReportUploadModal accountId={accountId} csName={csName} rules={rules} onFile={onFile} fixed={report} onClose={() => setMode("")} /> : null}
       {mode === "delete" ? (
         <Modal
           title={`Delete the ${label} report?`}
@@ -284,8 +396,8 @@ export function ReportRowActions({ accountId, csName, report }: { accountId: str
         >
           <div className="stack" style={{ gap: 12 }}>
             {err ? <div className="banner bad" role="alert"><Icon n="alert" /><div className="small">{err}</div></div> : null}
-            <p style={{ margin: 0 }}>This deletes <b className="mono">{report.name}</b>, the report for <b>{label}</b>. It can&apos;t be undone.</p>
-            <p className="small muted" style={{ margin: 0 }}>{label} will count as not uploaded again on this client, the dashboard and reminders. {csName ? `${csName} (CS owner)` : "The CS owner"} will be told.</p>
+            <p style={{ margin: 0 }}>This deletes <b className="mono">{report.name}</b>, the report for <b>{label}</b> (due {dayLabel(dueOfSlot(report.month, rules.reportDay))}). It can&apos;t be undone.</p>
+            <p className="small muted" style={{ margin: 0 }}>That due date will count as not uploaded again on this client, the dashboard and reminders. {csName ? `${csName} (CS owner)` : "The CS owner"} will be told.</p>
           </div>
         </Modal>
       ) : null}

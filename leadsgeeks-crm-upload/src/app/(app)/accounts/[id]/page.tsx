@@ -19,6 +19,7 @@ import { getAccount, getChecklist, getCountingFrom, listTeam, ownerLabel, ord, t
 import { billingDue, businessToday, daysBetween, ordinal, paymentsCount, prevMonth, reportState } from "@/lib/schedule";
 import { ROLES, CHECKLIST_ITEMS, neededItems, accessRollup, serviceLabel, type Role, type CheckStatus } from "@/lib/constants";
 import { fmtDate, monthLabel, daysUntil } from "@/lib/format";
+import { dayLabel, dueOfSlot, reportName } from "@/lib/report-range";
 import { Person, StatusPill, ApprovalChip, Pill, Empty, Avatar, TeamList, Tags, Stat, Banner } from "@/components/ui";
 import { Icon } from "@/components/icons";
 import { Money } from "@/components/money";
@@ -217,7 +218,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
   }
 
   async function ReportsTab({ a }: { a: Account }) {
-    const { data: reports } = await supabase.from("reports").select("id, month, file_path, file_name, uploaded_at, uploader:profiles(name, role)").eq("account_id", a.id).order("month", { ascending: false });
+    const { data: reports } = await supabase.from("reports").select("id, month, period_start, period_end, file_path, file_name, uploaded_at, uploader:profiles(name, role)").eq("account_id", a.id).order("month", { ascending: false });
     return <Reports a={a} reports={reports ?? []} missing={missingReport} canUpload={canUploadReport(me, a)} live={live} />;
   }
 
@@ -409,40 +410,41 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
     );
   }
 
-  function Reports({ a, reports, missing, canUpload, live }: { a: Account; reports: { id: string; month: string; file_path: string; file_name: string; uploaded_at: string; uploader: unknown }[]; missing: boolean; canUpload: boolean; live: boolean }) {
+  function Reports({ a, reports, missing, canUpload, live }: { a: Account; reports: { id: string; month: string; period_start: string | null; period_end: string | null; file_path: string; file_name: string; uploaded_at: string; uploader: unknown }[]; missing: boolean; canUpload: boolean; live: boolean }) {
     const seo = a.backend.find((b) => b.specialty === "SEO") ?? a.backend[0];
-    const onFile = reports.map((r) => ({ month: r.month.slice(0, 7), path: r.file_path, name: r.file_name }));
+    const onFile = reports.map((r) => ({ month: r.month.slice(0, 7), path: r.file_path, name: r.file_name, from: r.period_start, to: r.period_end }));
+    const rules = { reportDay: a.report_due_day, countingFrom };
     return (
       <>
         {missing ? (
-          <Banner tone="warn" icon="alert"><b>{monthLabel(lm)} report is {report.days} day{report.days === 1 ? "" : "s"} late</b> (was due {fmtDate(report.due)}). {canUpload ? "Upload it from the button on the right." : `${seo?.profile?.name ?? "The backend owner"} hasn't uploaded it yet.`}</Banner>
+          <Banner tone="warn" icon="alert"><b>Report due {dayLabel(report.due)} is {report.days} day{report.days === 1 ? "" : "s"} late.</b> {canUpload ? "Upload it from the button on the right." : `${seo?.profile?.name ?? "The backend owner"} hasn't uploaded it yet.`}</Banner>
         ) : report.state === "today" || report.state === "upcoming" ? (
-          <Banner tone="info" icon="info"><b>{monthLabel(lm)} report is due {report.state === "today" ? "today" : `${fmtDate(report.due)} (in ${report.days} day${report.days === 1 ? "" : "s"})`}.</b></Banner>
+          <Banner tone="info" icon="info"><b>Next report is due {report.state === "today" ? `today, ${dayLabel(report.due)}` : `${dayLabel(report.due)} (in ${report.days} day${report.days === 1 ? "" : "s"})`}.</b></Banner>
         ) : a.status === "Onboarding" ? (
           <Banner tone="info" icon="info">First report is due after the first full month of service.</Banner>
         ) : null}
         <div className="card">
           <div className="card-h">
             <h3>Monthly reports</h3>
-            <span className="muted small">{reports.length} on file · due on the {ordinal(a.report_due_day)} of each month, covering the month before</span>
+            <span className="muted small">{reports.length} on file · due on the {ordinal(a.report_due_day)} of each month</span>
             <div className="spacer" />
-            {canUpload && live ? <UploadReportButton accountId={a.id} csName={a.cs?.name} missingMonth={missing ? lm : null} onFile={onFile} /> : canUpload ? <span className="muted small">Reports start after admin approval</span> : null}
+            {canUpload && live ? <UploadReportButton accountId={a.id} csName={a.cs?.name} rules={rules} onFile={onFile} /> : canUpload ? <span className="muted small">Reports start after admin approval</span> : null}
           </div>
           {reports.length ? (
             <div className="tablewrap">
               <table className="tbl">
-                <thead><tr><th>Month</th><th>File</th><th>Uploaded by</th><th>Date</th><th></th></tr></thead>
+                <thead><tr><th>Covers</th><th>File</th><th>Uploaded by</th><th>Date</th><th></th></tr></thead>
                 <tbody>
                   {reports.map((r) => (
                     <tr key={r.id}>
-                      <td><b>{monthLabel(r.month)}</b></td>
+                      <td><b className="nowrap">{reportName(r)}</b><div className="small muted nowrap">due {dayLabel(dueOfSlot(r.month.slice(0, 7), a.report_due_day))}</div></td>
                       <td><span className="row" style={{ gap: 6 }}><Icon n="file" size={16} style={{ color: "var(--accent-deep)" }} /><span className="mono">{r.file_name}</span></span></td>
                       <td><Person name={(r.uploader as { name: string; role: Role } | null)?.name} role={(r.uploader as { name: string; role: Role } | null)?.role ?? null} size="sm" /></td>
                       <td className="nowrap">{fmtDate(r.uploaded_at)}</td>
                       <td className="r nowrap">
                         <span className="rep-actions">
                           <ReportLink path={r.file_path} name={r.file_name} />
-                          {canUpload && live ? <ReportRowActions accountId={a.id} csName={a.cs?.name} report={{ month: r.month.slice(0, 7), path: r.file_path, name: r.file_name }} /> : null}
+                          {canUpload && live ? <ReportRowActions accountId={a.id} csName={a.cs?.name} rules={rules} onFile={onFile} report={{ month: r.month.slice(0, 7), path: r.file_path, name: r.file_name, from: r.period_start, to: r.period_end }} /> : null}
                         </span>
                       </td>
                     </tr>

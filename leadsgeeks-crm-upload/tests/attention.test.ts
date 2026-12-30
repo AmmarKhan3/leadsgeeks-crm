@@ -41,7 +41,7 @@ test("a team lead sees only the accounts handed to them without a backend team; 
 
 test("the dashboard count equals the rows of the list it opens, for every kind", () => {
   for (const v of [viewer(), viewer({ billing: true }), viewer({ id: "lead1", reassign: true }), viewer({ reassign: true, manageUsers: true, billing: true, loginsMissing: new Set(["login", "late"]) })]) {
-    const shown = attentionRows(rows, extras, v, 4, "November 2026");
+    const shown = attentionRows(rows, extras, v, 4);
     for (const r of shown) {
       if (r.kind === "requests_for_me") { assert.equal(r.count, 4); assert.equal(r.href, "/requests"); continue; }
       assert.equal(r.count, filterKind(r.kind, rows, extras, v).length, r.kind);
@@ -56,16 +56,16 @@ test("billing kinds never reach people without billing, even typed into the addr
     assert.equal(kindAllowed(k, v), false);
     assert.equal(rows.some((a) => matches(k, a, extras.get(a.id), v)), false);
   }
-  assert.equal(attentionRows(rows, extras, v, 0, "").some((r) => BILLING_KINDS.includes(r.kind)), false);
+  assert.equal(attentionRows(rows, extras, v, 0).some((r) => BILLING_KINDS.includes(r.kind)), false);
   assert.equal(isAttentionKind("payments_overdue"), true);
   assert.equal(isAttentionKind("anything"), false);
 });
 
 test("late reports come first, only late reports and overdue payments are red, empty kinds are left out", () => {
-  const shown = attentionRows(rows, extras, viewer({ billing: true }), 0, "");
+  const shown = attentionRows(rows, extras, viewer({ billing: true }), 0);
   assert.equal(shown[0].kind, "reports_late");
   assert.deepEqual(shown.filter((r) => r.tone === "bad").map((r) => r.kind), ["reports_late", "payments_overdue"]);
   assert.equal(shown.some((r) => r.kind === "requests_for_me" || r.kind === "logins_missing"), false);
-  assert.deepEqual(attentionRows([acct("ok")], new Map(), viewer({ billing: true }), 0, ""), []);
+  assert.deepEqual(attentionRows([acct("ok")], new Map(), viewer({ billing: true }), 0), []);
   assert.equal(ATTENTION_KINDS.length, 12);
 });

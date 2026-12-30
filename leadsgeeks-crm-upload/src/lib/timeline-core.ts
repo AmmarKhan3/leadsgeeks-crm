@@ -1,10 +1,12 @@
 // Pure: the client Timeline. Turns the rows of each source into one newest-first list, removes events that two
-// sources record twice, and pages it. No imports from the app, so tests can load it.
+// sources record twice, and pages it. Imports only pure files, so tests can load it.
 //
 // Sources: change_log (every edit, with old and new values), reports (uploads that predate their change-log
 // row), shared notes and requests (never private notes: they are dropped here even if a caller passes them),
 // login_reveals (who opened or copied a login), login_requests (asked, decided, ended; never the reason) and the
 // client's own approval decision when no change-log row records it. Billing is never a source.
+
+import { logValue } from "./report-range.ts";
 
 export type TimelineFilter = "all" | "account" | "team" | "reports" | "access" | "notes";
 export const TIMELINE_FILTERS: [TimelineFilter, string][] = [
@@ -48,7 +50,7 @@ export type TimelineItem = {
 };
 
 export type ChangeRow = { id: number | string; at: string; area: string; text: string; from_value: string; to_value: string; by_p: Person };
-export type ReportRow = { id: string; month: string; file_name: string; uploaded_at: string; uploader: Person };
+export type ReportRow = { id: string; month: string; period_start?: string | null; file_name: string; uploaded_at: string; uploader: Person };
 export type NoteRow = { id: string; kind: string; body: string; status: string; is_private: boolean; created_at: string; done_at: string | null; author_p: Person; assignee_p: Person; files?: { count: number }[] | number };
 export type RevealRow = { id: number | string; at: string; action: string; item_key: string | null; login_id: string | null; user_p: Person };
 export type RequestRow = { id: string; status: string; requested_at: string; decided_at: string | null; ended_at: string | null; ended_reason: string | null; requester: Person; decider: Person };
@@ -77,11 +79,15 @@ const clip = (s: string, n = 200) => {
 export function buildTimeline(s: Sources): TimelineItem[] {
   const out: TimelineItem[] = [];
   for (const c of s.changes ?? []) {
-    out.push({ key: `c${c.id}`, at: c.at, group: AREA_GROUP[c.area] ?? "account", label: c.area === "Login" ? "Logins" : c.area, text: c.text, from: c.from_value ?? "", to: c.to_value ?? "", by: c.by_p });
+    // a report's dates are kept as "2026-11-15/2026-12-15" and read "Nov 15 to Dec 15, 2026"; older lines stay as they are
+    const v = (x: string | null) => (c.area === "Reports" ? logValue(x ?? "") : x ?? "");
+    out.push({ key: `c${c.id}`, at: c.at, group: AREA_GROUP[c.area] ?? "account", label: c.area === "Login" ? "Logins" : c.area, text: c.text, from: v(c.from_value), to: v(c.to_value), by: c.by_p });
   }
   // a report upload is recorded in the change log too; old uploads (before it was) show from the reports table
   for (const r of s.reports ?? []) {
     if (s.loggedReportMonths?.has(r.month.slice(0, 7))) continue;
+    // a report with dates was saved by code that always writes the change log
+    if (r.period_start) continue;
     out.push({ key: `r${r.id}`, at: r.uploaded_at, group: "reports", label: "Reports", text: "Report uploaded", from: "", to: r.month.slice(0, 7), by: r.uploader });
   }
   for (const n of s.notes ?? []) {

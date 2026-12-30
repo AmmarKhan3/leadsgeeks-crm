@@ -20,7 +20,7 @@ const lines = (id: string, date: string, i = input()) => digestFor(people.find((
 
 test("report days: 4 before, 1 before, on the day, then each working day while late; SEO person first", () => {
   // due Fri 2027-01-05? 2027-01-05 is a Tuesday
-  assert.match(lines("seo", "2027-01-01")[0]!, /December 2026 report for Acme: due Tue, Jan 5 \(in 4 days\)/);
+  assert.match(lines("seo", "2027-01-01")[0]!, /^Upload the report for Acme: due Tue, Jan 5 \(in 4 days\)\.$/);
   assert.deepEqual(lines("seo", "2027-01-02"), []); // Saturday: no message at all
   assert.deepEqual(lines("seo", "2027-01-03"), []);
   assert.match(lines("seo", "2027-01-04")[0]!, /in 1 day/);
@@ -37,7 +37,7 @@ test("no SEO person: the first backend person; no backend person: the lead and C
   const none = input({ accounts: [acc({ backend: [] })] });
   assert.deepEqual(lines("seo", "2027-01-06", none), []);
   const d = digestFor(people[3]!, "2027-01-06", none)!;
-  assert.match(d.lines[0]!, /late .*No backend person is assigned/);
+  assert.match(d.lines[0]!, /^The report for Acme due Tue, Jan 5 is 1 day late. No backend person is assigned/);
   assert.deepEqual(d.onceKeys, ["late:a1:2026-12:lead"]);
   assert.deepEqual(lines("lead", "2027-01-07", { ...none, sentOnce: new Set(d.onceKeys) }), []); // only once
   // deactivated SEO person: falls back to the active one, and the deactivated person gets nothing
@@ -64,10 +64,10 @@ test("the 28th, month and year ends, weekends", () => {
   const d1 = input({ accounts: [acc({ report_due_day: 1 })], countingFrom: "2027-01" });
   // Feb 1 due (Mon): 4 before = Thu Jan 28; 1 before is Sun Jan 31 -> Fri Jan 29 (and January's own report, due Jan 1, is late)
   assert.deepEqual(reportItems("2027-01-29", d1).map((r) => [r.covers, r.late]), [["2026-12", 28], ["2027-01", null]]);
-  assert.match(lines("seo", "2027-01-29", d1).join(), /January 2027 report .*due Mon, Feb 1/);
+  assert.match(lines("seo", "2027-01-29", d1).join(), /report for Acme: due Mon, Feb 1/);
   assert.match(lines("seo", "2027-01-28", d1).join(), /in 4 days/);
   const ye = input({ accounts: [acc({ report_due_day: 1 })], countingFrom: "2026-12" });
-  assert.match(lines("seo", "2026-12-28", ye).join(), /December 2026 report for Acme: due Fri, Jan 1 \(in 4 days\)/);
+  assert.match(lines("seo", "2026-12-28", ye).join(), /report for Acme: due Fri, Jan 1 \(in 4 days\)/);
   // due on a Sunday (2027-02-28): "on the day" moves to Friday 26th, and Monday is 1 day late
   const sun = input({ accounts: [acc({ report_due_day: 28 })] });
   assert.match(lines("seo", "2027-02-26", sun).join(), /in 2 days/);

@@ -5,8 +5,10 @@ import { createClient, getProfile } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { CHECK_ORDER, CHECK_STATUS, chatbotState, chatbotStore, checkLabel, isChatbotState, itemLabel, type ChatbotState, type CheckStatus } from "@/lib/constants";
 import { canSeeAccount, leadToTell, planEditNotices, planNoteNotices, readTags, tagRecipients, toldBefore, type TagPerson } from "@/lib/mentions-core";
-import { fmtDate, monthLabel } from "@/lib/format";
+import { fmtDate } from "@/lib/format";
 import { businessToday } from "@/lib/schedule";
+import { getCountingFrom } from "@/lib/data";
+import { dayLabel, pickSlot, rangeProblem, reportName, slotAllowed, type SlotPick } from "@/lib/report-range";
 import { notify, requireMember, assignmentNotes } from "@/lib/session";
 import { cleanUrl } from "@/lib/urls";
 import { announce } from "@/lib/channel";
@@ -17,8 +19,8 @@ const nameOf = async (id: string | null | undefined) => (id ? ((await createAdmi
 
 async function teamFor(accountId: string) {
   const supabase = await createClient();
-  const { data } = await supabase.from("accounts").select("id, business, cs_id, lead_id, backend:account_backend(user_id)").eq("id", accountId).maybeSingle();
-  return data as { id: string; business: string; cs_id: string | null; lead_id: string | null; backend: { user_id: string }[] } | null;
+  const { data } = await supabase.from("accounts").select("id, business, cs_id, lead_id, report_due_day, backend:account_backend(user_id)").eq("id", accountId).maybeSingle();
+  return data as { id: string; business: string; cs_id: string | null; lead_id: string | null; report_due_day: number; backend: { user_id: string }[] } | null;
 }
 
 async function logChange(accountId: string, area: string, text: string, from = "", to = "") {
@@ -496,6 +498,48 @@ const refreshReports = (accountId: string) => {
   revalidatePath("/dashboard");
 };
 
+/** The report in a slot as the database has it now (null: none), or undefined when the lookup failed. */
+async function slotRow(accountId: string, month: string) {
+  try {
+    const { data, error } = await createAdminClient().from("reports").select("month, file_path, period_start, period_end").eq("account_id", accountId).eq("month", `${month}-01`).maybeSingle();
+    if (error) return undefined;
+    return (data as { month: string; file_path: string; period_start: string | null; period_end: string | null } | null) ?? null;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The client's slots that have a report (YYYY-MM). */
+async function takenSlots(accountId: string): Promise<Set<string> | null> {
+  const { data, error } = await createAdminClient().from("reports").select("month").eq("account_id", accountId);
+  if (error) return null;
+  return new Set((data ?? []).map((r) => String(r.month).slice(0, 7)));
+}
+
+/**
+ * Why these dates can't be saved into this slot (null: they can). The slot must be the due date the dates count for,
+ * or the one before or after it. `own` is the slot the report itself is in now (a replace or a correction), which
+ * counts as free.
+ */
+async function checkSlot(accountId: string, reportDay: number, month: string, from: string, to: string, own: string | null): Promise<string | null> {
+  const problem = rangeProblem(from, to, businessToday());
+  if (problem) return problem;
+  const [taken, countingFrom] = await Promise.all([takenSlots(accountId), getCountingFrom()]);
+  if (!taken) return "The report wasn't saved. Try again.";
+  const pick: SlotPick = pickSlot(to, reportDay, countingFrom, (s) => s !== own && taken.has(s));
+  if (!slotAllowed(month, pick)) return `These dates count for the report due ${dayLabel(pick.due)}. Pick that due date, or the one just before or after it.`;
+  return null;
+}
+
+/** The person-facing words for the database's refusals about dates (null: not one of them). */
+function rangeError(msg: string): string | null {
+  if (msg.includes("report_changed")) return CHANGED;
+  if (msg.includes("slot_taken")) return "That due date already has a report. Pick another due date, or replace or delete that report first.";
+  if (msg.includes("bad_slot")) return "Those dates don't count for that due date. Check the dates and the due date.";
+  if (msg.includes("bad_range")) return "Check the dates: From on or before To, To not after today, at most 92 days.";
+  return null;
+}
+
 const UNSURE = "The answer didn't come back, so it isn't clear whether the new file was saved. Close this window and check the list before trying again.";
 
 /**
@@ -504,7 +548,7 @@ const UNSURE = "The answer didn't come back, so it isn't clear whether the new f
  * The same call sent again (a retry, or a reply that got lost) succeeds without a second Timeline line, bell or
  * channel post, and never removes the file.
  */
-export async function finishReportUpload(accountId: string, month: string, path: string, fileName: string, expect: string | null): Promise<ReportResult> {
+export async function finishReportUpload(accountId: string, month: string, path: string, fileName: string, expect: string | null, from: string, to: string): Promise<ReportResult> {
   let me, team;
   try {
     ({ me, team } = await reportUploader(accountId, month));
@@ -512,6 +556,12 @@ export async function finishReportUpload(accountId: string, month: string, path:
     return { ok: false, error: (e as Error).message };
   }
   if (!newReportPath(accountId, month, path)) return { ok: false, error: "The upload couldn't be found. Try again." };
+  // the dates, and the due date they count for, are worked out again here
+  const slotError = await checkSlot(accountId, team.report_due_day, month, from, to, expect ? month : null);
+  if (slotError) {
+    await removeIfUnused(path);
+    return { ok: false, error: slotError };
+  }
   // already done (this exact call went through before): nothing more to do, and nothing to remove
   const before = await monthFile(accountId, month);
   if (before === path) {
@@ -541,7 +591,7 @@ export async function finishReportUpload(accountId: string, month: string, path:
   }
   const supabase = await createClient();
   const name = fileName.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 200) || `${month}.pdf`;
-  const { data, error } = await supabase.rpc("report_put", { p_account: accountId, p_month: `${month}-01`, p_path: path, p_name: name, p_expect: expect });
+  const { data, error } = await supabase.rpc("report_put_range", { p_account: accountId, p_month: `${month}-01`, p_start: from, p_end: to, p_path: path, p_name: name, p_expect: expect });
   let old: string | null = null;
   if (error) {
     // The database may have saved it and only the reply was lost: look before touching anything.
@@ -549,7 +599,7 @@ export async function finishReportUpload(accountId: string, month: string, path:
     if (now === undefined) return { ok: false, error: UNSURE }; // the file stays; the tidy-up removes it if unused
     if (now !== path) {
       await removeIfUnused(path);
-      return { ok: false, error: error.message.includes("report_changed") ? CHANGED : "The report wasn't saved. Try again." };
+      return { ok: false, error: rangeError(error.message) ?? "The report wasn't saved. Try again." };
     }
     // saved by this call: carry on; the month's previous file goes only if nothing uses it
     old = before;
@@ -564,8 +614,9 @@ export async function finishReportUpload(accountId: string, month: string, path:
   }
   if (old) await removeIfUnused(old);
   const replaced = !!expect;
-  if (team.cs_id && team.cs_id !== me.id) await notify({ user_id: team.cs_id, type: "report", text: `${me.name} ${replaced ? "replaced" : "uploaded"} the ${monthLabel(month)} report for ${team.business}`, account_id: accountId });
-  announce({ kind: replaced ? "report_replaced" : "report_uploaded", who: me.name, business: team.business, month }, accountId);
+  const label = reportName({ month, period_start: from, period_end: to });
+  if (team.cs_id && team.cs_id !== me.id) await notify({ user_id: team.cs_id, type: "report", text: `${me.name} ${replaced ? "replaced" : "uploaded"} the ${label} report for ${team.business}`, account_id: accountId });
+  announce({ kind: replaced ? "report_replaced" : "report_uploaded", who: me.name, business: team.business, month, name: label }, accountId);
   refreshReports(accountId);
   return { ok: true };
 }
@@ -579,13 +630,47 @@ export async function deleteReport(accountId: string, month: string, expect: str
     return { ok: false, error: (e as Error).message };
   }
   const supabase = await createClient();
-  const { data: path, error } = await supabase.rpc("report_remove", { p_account: accountId, p_month: `${month}-01`, p_expect: expect });
+  const seen = await slotRow(accountId, month);
+  const { data: path, error } = await supabase.rpc("report_delete", { p_account: accountId, p_month: `${month}-01`, p_expect: expect });
   if (error) return { ok: false, error: error.message.includes("report_changed") ? CHANGED : "The report wasn't deleted. Try again." };
   if (typeof path === "string" && path) await removeIfUnused(path);
-  if (team.cs_id && team.cs_id !== me.id) await notify({ user_id: team.cs_id, type: "report", text: `${me.name} deleted the ${monthLabel(month)} report for ${team.business}`, account_id: accountId });
-  announce({ kind: "report_deleted", who: me.name, business: team.business, month }, accountId);
+  const label = reportName(seen && seen.file_path === expect ? seen : { month });
+  if (team.cs_id && team.cs_id !== me.id) await notify({ user_id: team.cs_id, type: "report", text: `${me.name} deleted the ${label} report for ${team.business}`, account_id: accountId });
+  announce({ kind: "report_deleted", who: me.name, business: team.business, month, name: label }, accountId);
   revalidatePath(`/accounts/${accountId}`);
   revalidatePath("/dashboard");
+  return { ok: true };
+}
+
+/**
+ * Corrects a report's dates (and so, possibly, the due date it counts for) without uploading it again. The report
+ * is named by the slot, file and dates the person saw, so a report changed meanwhile is refused; it never moves
+ * onto a due date that already has a report. The Timeline says "Report dates changed"; nobody is messaged.
+ */
+export async function setReportDates(accountId: string, month: string, expect: string, seenFrom: string | null, seenTo: string | null, from: string, to: string, newMonth: string): Promise<ReportResult> {
+  let team;
+  try {
+    ({ team } = await reportUploader(accountId, month));
+    if (!MONTH_RE.test(newMonth)) throw new Error("Pick the due date the report counts for.");
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+  const slotError = await checkSlot(accountId, team.report_due_day, newMonth, from, to, month);
+  if (slotError) return { ok: false, error: slotError };
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("report_set_dates", {
+    p_account: accountId, p_month: `${month}-01`, p_expect: expect, p_expect_start: seenFrom, p_expect_end: seenTo, p_start: from, p_end: to, p_new_month: `${newMonth}-01`,
+  });
+  if (error) {
+    // the reply may have been lost after the save: look before saying it failed
+    const now = await slotRow(accountId, newMonth);
+    if (now && now.file_path === expect && now.period_start === from && now.period_end === to) {
+      refreshReports(accountId);
+      return { ok: true };
+    }
+    return { ok: false, error: rangeError(error.message) ?? "The dates weren't saved. Try again." };
+  }
+  refreshReports(accountId);
   return { ok: true };
 }
 

@@ -32,7 +32,7 @@ export async function timelinePage(me: Pick<Profile, "id" | "role" | "active">, 
     changesQ.order("at", { ascending: false }).order("id", { ascending: false }).limit(limit),
     want("reports") ? supabase.from("change_log").select("to_value").eq("account_id", a.id).eq("area", "Reports").in("text", ["Report uploaded", "Report replaced"]) : none,
     want("account") ? supabase.from("change_log").select("id", { count: "exact", head: true }).eq("account_id", a.id).eq("area", "Approval") : Promise.resolve({ count: 0 }),
-    want("reports") ? supabase.from("reports").select("id, month, file_name, uploaded_at, uploader:profiles(name, role)").eq("account_id", a.id).order("uploaded_at", { ascending: false }).limit(500) : none,
+    want("reports") ? supabase.from("reports").select("id, month, period_start, file_name, uploaded_at, uploader:profiles(name, role)").eq("account_id", a.id).order("uploaded_at", { ascending: false }).limit(500) : none,
     want("notes")
       ? supabase
           .from("notes")

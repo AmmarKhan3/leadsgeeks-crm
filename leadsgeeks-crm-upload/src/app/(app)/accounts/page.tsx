@@ -11,8 +11,6 @@ import type { FilterDef } from "./filter-bar";
 import { AccountsBrowser } from "./accounts-browser";
 import { describe, filterKind, isAttentionKind, kindAllowed, LIST_KINDS } from "@/lib/attention-core";
 import { attentionViewer } from "@/lib/attention";
-import { monthLabel } from "@/lib/format";
-import { businessToday, prevMonth } from "@/lib/schedule";
 import { countText, followUpState, lastText, type FuStats } from "@/lib/followups-core";
 import { createClient } from "@/lib/supabase/server";
 import type { ExtraCell } from "@/components/accounts-table";
@@ -54,7 +52,7 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
   if (isAttentionKind(needKey) && !LIST_KINDS.includes(needKey)) {
     const viewer = await attentionViewer(me);
     if (kindAllowed(needKey, viewer))
-      need = { key: needKey, label: describe(needKey, viewer, monthLabel(prevMonth(businessToday().slice(0, 7)))).label, ids: filterKind(needKey, all, extras, viewer).map((a) => a.id) };
+      need = { key: needKey, label: describe(needKey, viewer).label, ids: filterKind(needKey, all, extras, viewer).map((a) => a.id) };
   }
 
   const count = (f: (a: (typeof all)[number]) => boolean) => all.filter(f).length;

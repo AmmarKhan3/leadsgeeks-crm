@@ -3,6 +3,7 @@ import { createClient, type Profile } from "@/lib/supabase/server";
 import { BILLABLE_STATUSES, STATUSES, accessRollup, type AccountStatus, type CheckStatus } from "@/lib/constants";
 import { DEFAULT_COUNTING_FROM, billingDue, businessToday, daysBetween, prevMonth, paymentsCount, reportState, type ReportState } from "@/lib/schedule";
 import { regionSearch } from "@/lib/address";
+import { reportName } from "@/lib/report-range";
 
 export type AccountRow = {
   id: string;
@@ -79,7 +80,7 @@ export type AccountExtras = {
 
 type ExtrasData = {
   checks: { account_id: string; item_key: string; status: string }[];
-  reports: { account_id: string; month: string }[];
+  reports: { account_id: string; month: string; period_start: string | null; period_end: string | null }[];
   billing: { account_id: string; mrr: number; billing_day: number; method: string }[];
   upsells: { account_id: string; amount: number }[];
   payments: { account_id: string; month: string; collected_on: string }[];
@@ -105,7 +106,7 @@ export async function loadExtras(withBilling: boolean): Promise<ExtrasData> {
   const [checks, reports, billing, upsells, payments, countingFrom] = await Promise.all([
     // "Not needed" items are never counted, so they are not fetched
     supabase.from("checklist_items").select("account_id, item_key, status").neq("status", "none"),
-    supabase.from("reports").select("account_id, month").order("month", { ascending: false }),
+    supabase.from("reports").select("account_id, month, period_start, period_end").order("month", { ascending: false }),
     withBilling ? supabase.from("billing").select("account_id, mrr, billing_day, method") : none,
     withBilling ? supabase.from("upsells").select("account_id, amount").eq("recurring", true) : none,
     withBilling ? supabase.from("payments").select("account_id, month, collected_on").gte("month", tm + "-01") : none,
@@ -163,7 +164,7 @@ export function computeExtras(accounts: Pick<AccountRow, "id" | "status" | "appr
         pay = days >= 0 ? { state: "due", days, date: due } : { state: "overdue", days: -days, date: due };
       }
     }
-    out.set(a.id, { access, lastReport: rep?.month ?? null, report, missingReport, mrr, billingDay: b?.billing_day ?? null, method: b?.method ?? null, pay });
+    out.set(a.id, { access, lastReport: rep ? reportName(rep) : null, report, missingReport, mrr, billingDay: b?.billing_day ?? null, method: b?.method ?? null, pay });
   }
   return out;
 }
